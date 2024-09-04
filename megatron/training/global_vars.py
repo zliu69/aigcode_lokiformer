@@ -77,6 +77,7 @@ def set_global_variables(args, build_tokenizer=True):
     """Set args, tokenizer, tensorboard-writer, adlr-autoresume, and timers."""
 
     assert args is not None
+    print("############## set_global_variables ##############")
 
     _ensure_var_is_not_initialized(_GLOBAL_ARGS, 'args')
     set_args(args)
@@ -141,6 +142,7 @@ def _set_tensorboard_writer(args):
 
 
 def _set_wandb_writer(args):
+    print("##################### _set_wandb_writer ##############")
     global _GLOBAL_WANDB_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_WANDB_WRITER,
                                    'wandb writer')

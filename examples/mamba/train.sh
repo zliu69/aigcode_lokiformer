@@ -25,8 +25,17 @@ case "${MODEL_SCALE}" in
         ;;
 esac
 
-DATA_PATH=$1
-TOKENIZER_PATH=$2
+# DATA_PATH=$1
+# TOKENIZER_PATH=$2
+DATA_PATH="/cpfs01/shared/public/sy/long_context/Megatron-LM/my-gpt2_text_document"
+VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
+MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2//merges.txt"
+TOKENIZER_PATH="/cpfs01/shared/public/sy/model/gpt2"
+PROJECT_DIR="mamba"
+EXP_NAME="800M_V3"
+LOG_DIR="./logs"
+
+
 
 export NCCL_IB_SL=1
 export CUDA_DEVICE_MAX_CONNECTIONS=1
@@ -76,8 +85,9 @@ options=" \
        --data-path ${DATA_PATH} \
        --data-cache-path ${DATACACHE_DIR} \
        --split 99,1,0 \
-       --tokenizer-type GPTSentencePieceTokenizer \
-       --tokenizer-model ${TOKENIZER_PATH} \
+       --tokenizer-type GPT2BPETokenizer \
+       --vocab-file $VOCAB_FILE \
+       --merge-file $MERGE_FILE \
        --distributed-backend nccl \
        --micro-batch-size 4 \
        --global-batch-size ${GLOBAL_BATCH_SIZE} \
@@ -100,6 +110,11 @@ options=" \
        --use-mcore-models \
        --spec megatron.core.models.mamba.mamba_layer_specs mamba_stack_spec \
        --no-create-attention-mask-in-dataloader \
-       --tensorboard-dir ${TENSORBOARD_DIR}"
+       --wandb-project ${PROJECT_DIR} \
+       --wandb-exp-name ${EXP_NAME} \
+       --tensorboard-dir ${TENSORBOARD_DIR}" 
+       
+LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"      
 
-torchrun --nproc_per_node 8 ../../pretrain_mamba.py ${options}
+# torchrun --nproc_per_node 8 ../../pretrain_mamba.py ${options}
+torchrun --nproc_per_node 8 --log_dir ${LOG_DIR} ../../pretrain_mamba.py ${options} 2>&1 | tee ${LOG_FILE}

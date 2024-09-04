@@ -723,7 +723,9 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
     args = get_args()
     timers = get_timers()
     writer = get_tensorboard_writer()
+    print("############## writer", writer)
     wandb_writer = get_wandb_writer()
+    print("################ wandb_writer #######", wandb_writer)
     one_logger = get_one_logger()
 
     # Advanced, skipped, and Nan iterations.
@@ -799,6 +801,7 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         timers.write(timers_to_log, writer, iteration,
                      normalizer=total_iterations)
     if writer and (iteration % args.tensorboard_log_interval == 0):
+        print("########################### writer branch #################")
         if wandb_writer:
             wandb_writer.log({'samples vs steps': args.consumed_train_samples},
                              iteration)
