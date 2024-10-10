@@ -175,6 +175,13 @@ def validate_args(args, defaults={}):
     encoder_model_size = args.encoder_tensor_model_parallel_size * args.encoder_pipeline_model_parallel_size * args.context_parallel_size
     decoder_model_size = args.tensor_model_parallel_size * args.pipeline_model_parallel_size * args.context_parallel_size
     total_model_size = encoder_model_size + decoder_model_size
+    print("################### parallel training setting ##############")
+    print("args.encoder_tensor_model_parallel_size", args.encoder_tensor_model_parallel_size)
+    print("args.encoder_pipeline_model_parallel_size", args.encoder_pipeline_model_parallel_size)
+    print("args.context_parallel_size", args.context_parallel_size)
+    print("args.tensor_model_parallel_size", args.tensor_model_parallel_size)
+    print("args.pipeline_model_parallel_size", args.pipeline_model_parallel_size)
+    print("total_model_size", total_model_size)
 
     # Total model size.
     assert args.world_size % total_model_size == 0, (

@@ -39,7 +39,7 @@ def get_tensorboard_writer():
 
 
 def get_wandb_writer():
-    """Return tensorboard writer. It can be None so no need
+    """Return wandb writer. It can be None so no need
     to check if it is initialized."""
     return _GLOBAL_WANDB_WRITER
 
@@ -122,6 +122,7 @@ def rebuild_tokenizer(args):
 
 
 def _set_tensorboard_writer(args):
+    print("##################### args in _set_tensorboard_writer ##############", args)
     """Set tensorboard writer."""
     global _GLOBAL_TENSORBOARD_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_TENSORBOARD_WRITER,
@@ -142,7 +143,7 @@ def _set_tensorboard_writer(args):
 
 
 def _set_wandb_writer(args):
-    print("##################### _set_wandb_writer ##############")
+    print("##################### args in _set_wandb_writer ##############", args)
     global _GLOBAL_WANDB_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_WANDB_WRITER,
                                    'wandb writer')

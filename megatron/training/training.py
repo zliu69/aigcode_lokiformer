@@ -222,6 +222,7 @@ def pretrain(
     """
 
     # Initalize and get arguments, timers, and Tensorboard writer.
+    # Init wandb writer
     initialize_megatron(
         extra_args_provider=extra_args_provider,
         args_defaults=args_defaults,
@@ -723,9 +724,7 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
     args = get_args()
     timers = get_timers()
     writer = get_tensorboard_writer()
-    print("############## writer", writer)
     wandb_writer = get_wandb_writer()
-    print("################ wandb_writer #######", wandb_writer)
     one_logger = get_one_logger()
 
     # Advanced, skipped, and Nan iterations.
@@ -801,7 +800,6 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         timers.write(timers_to_log, writer, iteration,
                      normalizer=total_iterations)
     if writer and (iteration % args.tensorboard_log_interval == 0):
-        print("########################### writer branch #################")
         if wandb_writer:
             wandb_writer.log({'samples vs steps': args.consumed_train_samples},
                              iteration)
@@ -906,11 +904,16 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
             elapsed_time_per_iteration * 1000.0)
         if args.log_throughput:
             log_string += f' throughput per GPU (TFLOP/s/GPU): {throughput:.1f} |'
+             # Calculate tokens per second
+             # check if it need to devide args.world_size
+            tokens_per_second_per_device = batch_size * args.seq_length / (elapsed_time_per_iteration * args.world_size)
             if args.log_timers_to_tensorboard:
                 if writer:
                     writer.add_scalar('throughput', throughput, iteration)
+                    writer.add_scalar('throughput/device/tokens_per_second', tokens_per_second_per_device, iteration)
                 if wandb_writer:
                     wandb_writer.log({'throughput': throughput}, iteration)
+                    wandb_writer.log({'throughput/device/tokens_per_second': tokens_per_second_per_device}, iteration)
         assert learning_rate is not None
         # Decoupled_learning_rate should be not None only on first and last pipeline stage.
         log_string += ' learning rate: {:.6E} |'.format(learning_rate)

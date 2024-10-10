@@ -38,6 +38,21 @@ def count_parameters_in_layer(model, layer_name):
             print_rank_0(f" - {name}: {param.numel()}")
     return num_params
 
+# test
+def print_total_parameters(model):
+    """打印模型的总参数量"""
+    total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print_rank_0(f"Total parameters v2 test: {total_params}")
+def print_total_parameters_all(model):
+    """打印模型的总参数量"""
+    total_params = sum(p.numel() for p in model.parameters())
+    print_rank_0(f"Total parameters v3 test: {total_params}")
+def print_total_parameters_another(model):
+    """打印模型的总参数量"""
+    params = (np for np in model.named_parameters())
+    params = sum(p.numel() for _, p in params)
+    print_rank_0(f"Total parameters v4 test: {params}")
+
 
 def model_provider(pre_process=True, post_process=True) -> MambaModel:
     """Builds the model.
@@ -79,11 +94,18 @@ def model_provider(pre_process=True, post_process=True) -> MambaModel:
         rotary_percent=args.rotary_percent,
         rotary_base=args.rotary_base
     )
-
+    total_params = 0
+    print_rank_0(f"model arch: {model}")
     for l in range(model.decoder.num_layers_per_pipeline_rank):
         layer_params = count_parameters_in_layer(model, f'decoder.layers.{l}.')
+        total_params += layer_params
         print_rank_0(f" == params layer {l}: {layer_params}")
-
+    # convert to billion
+    total_params_in_billions = total_params / 1000000000
+    print_rank_0(f" == Total decoder parameters: {total_params_in_billions:.2f}B") # 0.38b
+    print_total_parameters(model)
+    print_total_parameters_all(model)
+    print_total_parameters_another(model)
     return model
 
 
