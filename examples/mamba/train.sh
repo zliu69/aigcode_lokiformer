@@ -2,7 +2,7 @@
 
 # Use: ./train.sh <data-path> <tokenizer-path>
 
-MODEL_SCALE="800M" # or "8B"
+MODEL_SCALE="8B" # or "8B"
 
 case "${MODEL_SCALE}" in
     "800M")
@@ -13,11 +13,11 @@ case "${MODEL_SCALE}" in
         GLOBAL_BATCH_SIZE=32
         ;;
     "8B")
-        TENSOR_MODEL_PARALLEL_SIZE=4
+        TENSOR_MODEL_PARALLEL_SIZE=8
         NUM_LAYERS=56
         HIDDEN_SIZE=4096
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=8
+        GLOBAL_BATCH_SIZE=32
         ;;
     *)
         echo "Invalid version specified"
@@ -32,8 +32,9 @@ VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
 MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2//merges.txt"
 TOKENIZER_PATH="/cpfs01/shared/public/sy/model/gpt2"
 PROJECT_DIR="mamba"
-EXP_NAME="800M_V3"
+EXP_NAME="8B_bs_32_seq_len_4096_tp8"
 LOG_DIR="./logs"
+# LOG_THROUGHPUT=true
 
 
 
@@ -42,9 +43,9 @@ export CUDA_DEVICE_MAX_CONNECTIONS=1
 export NCCL_IB_TIMEOUT=19
 export NCCL_IB_QPS_PER_CONNECTION=4
 
-CHECKPOINT_DIR="./checkpoints"
+CHECKPOINT_DIR="./checkpoints/${EXP_NAME}"
 DATACACHE_DIR="./data-cache"
-TENSORBOARD_DIR="./tensorboard"
+TENSORBOARD_DIR="./tensorboard/${EXP_NAME}"
 
 mkdir -p ${CHECKPOINT_DIR}
 mkdir -p ${DATACACHE_DIR}
@@ -57,6 +58,9 @@ SEQ_LEN=4096
 TRAIN_SAMPLES=73242188  # 300B tokens / 4096
 LR_WARMUP_SAMPLES=50000
 LR_DECAY_SAMPLES=73192188 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+
+# for contextual_parallel - context-parallel-size
+
 
 options=" \
        --tensor-model-parallel-size ${TENSOR_MODEL_PARALLEL_SIZE} \
@@ -112,7 +116,11 @@ options=" \
        --no-create-attention-mask-in-dataloader \
        --wandb-project ${PROJECT_DIR} \
        --wandb-exp-name ${EXP_NAME} \
-       --tensorboard-dir ${TENSORBOARD_DIR}" 
+       --tensorboard-dir ${TENSORBOARD_DIR} \
+       --log-timers-to-tensorboard \
+       --log-throughput "
+    #    --context-parallel-size 4 " 
+       
        
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"      
 
