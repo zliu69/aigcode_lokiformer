@@ -3,6 +3,7 @@
 import logging
 from enum import Enum
 from typing import List, Optional, Tuple
+from megatron.training import print_rank_0
 
 import numpy
 import torch
@@ -57,6 +58,8 @@ def get_blend_from_list(
     Returns:
         Optional[Tuple[List[str], Optional[List[float]]]]: The blend, consisting of a list of dataset prefixes and optionally a list of dataset weights, e.g. [["path/to/dataset_1_prefix", "path/to/dataset_2_prefix"], [30.0, 70.0]].
     """
+    print_rank_0(f"############# blend type: {type(blend)}")
+    print_rank_0(f"############# blend: {blend}")
     if blend is None:
         return None
 

@@ -2,10 +2,17 @@
 
 # Use: ./train.sh <data-path> <tokenizer-path>
 
-MODEL_SCALE="800M" # or "8B"
+MODEL_SCALE="200M" # or "8B"
 
 case "${MODEL_SCALE}" in
-    "800M")
+    "200M")
+        TENSOR_MODEL_PARALLEL_SIZE=1
+        NUM_LAYERS=32
+        HIDDEN_SIZE=1024
+        NUM_ATTENTION_HEADS=8
+        GLOBAL_BATCH_SIZE=128
+        ;;
+    "450M")
         TENSOR_MODEL_PARALLEL_SIZE=1
         NUM_LAYERS=48
         HIDDEN_SIZE=1024
@@ -32,8 +39,8 @@ VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
 MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/cpfs01/shared/public/sy/model/gpt2"
 PROJECT_DIR="mamba"
-EXP_NAME="800M_bs_128_seq_len_4096_tp4_1b_tokens_param_test2"
-LOG_DIR="./logs"
+EXP_NAME="800M_test_params_count_v1"
+LOG_DIR="./logs/${EXP_NAME}"
 # LOG_THROUGHPUT=true
 
 

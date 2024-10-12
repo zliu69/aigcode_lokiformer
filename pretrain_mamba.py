@@ -41,7 +41,13 @@ def count_parameters_in_layer(model, layer_name):
 # test
 def print_total_parameters(model):
     """打印模型的总参数量"""
-    total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print_rank_0("############## test model parameters count #####")
+    total_params = 0
+    for p in model.parameters():
+        if p.requires_grad:
+            print_rank_0(f"p: {p}")
+            total_params += p.numel()
+    # total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print_rank_0(f"Total parameters v2 test: {total_params}")
 def print_total_parameters_all(model):
     """打印模型的总参数量"""
@@ -95,7 +101,8 @@ def model_provider(pre_process=True, post_process=True) -> MambaModel:
         rotary_base=args.rotary_base
     )
     total_params = 0
-    print_rank_0(f"model arch: {model}")
+    print_rank_0(f" == model arch: {model}")
+    print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
     for l in range(model.decoder.num_layers_per_pipeline_rank):
         layer_params = count_parameters_in_layer(model, f'decoder.layers.{l}.')
         total_params += layer_params
