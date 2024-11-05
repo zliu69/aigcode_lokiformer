@@ -2,10 +2,10 @@
 
 # Use: ./train.sh <data-path> <tokenizer-path>
 
-MODEL_SCALE="356M" # or "8B"
+MODEL_SCALE="388M" # or "8B"
 
 case "${MODEL_SCALE}" in
-    "356M")
+    "388M")
         TENSOR_MODEL_PARALLEL_SIZE=1
         NUM_LAYERS=32
         HIDDEN_SIZE=1024
@@ -35,16 +35,34 @@ esac
 # DATA_PATH=$1
 # TOKENIZER_PATH=$2
 # order_data_path = ""
+# /cpfs01/shared/public/msm/workspace/large-context-llm/Megatron-LM/exp-preprocess-data/matrix-206b
+
+DATA_DIR="/cpfs01/shared/public/msm/workspace/large-context-llm/Megatron-LM/exp-preprocess-data/matrix-206b"
 DATA_PATH="
-/cpfs01/shared/public/sy/long_context/datasets/exp_data/matrix_206b/whole/book_all.0000_text_document 
-/cpfs01/shared/public/sy/long_context/datasets/exp_data/matrix_206b/whole/book_all.0001_text_document 
-/cpfs01/shared/public/sy/long_context/datasets/exp_data/matrix_206b/whole/book_all.0002_text_document 
+${DATA_DIR}/cc_en.0000_text_document 
+${DATA_DIR}/cc_en.0001_text_document 
+${DATA_DIR}/cc_en.0002_text_document 
+${DATA_DIR}/cc_en.0003_text_document 
+${DATA_DIR}/cc_en.0004_text_document
+${DATA_DIR}/cc_zh.0000_text_document 
+${DATA_DIR}/cc_zh.0001_text_document 
+${DATA_DIR}/cc_zh.0002_text_document 
+${DATA_DIR}/cc_zh.0003_text_document 
+${DATA_DIR}/cc_zh.0004_text_document 
+${DATA_DIR}/book_all.0000_text_document 
+${DATA_DIR}/wiki_all.0000_text_document 
+${DATA_DIR}/paper_all.0000_text_document 
+${DATA_DIR}/code_code.0000_text_document 
+${DATA_DIR}/code_code.0001_text_document 
+${DATA_DIR}/code_code.0002_text_document 
+${DATA_DIR}/cc_math.0000_text_document 
+${DATA_DIR}/instruction_all.0000_text_document  
 "
 # VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/cpfs01/shared/public/sy/model/map_neo_7b"
 PROJECT_DIR="mamba"
-EXP_NAME="356M_exp_206b_ord_bs_2048_v1_test"
+EXP_NAME="356M_exp_206b_ord_bs_2048_v2"
 LOG_DIR="./logs/${EXP_NAME}"
 # LOG_THROUGHPUT=true
 
@@ -67,12 +85,12 @@ export TRITON_CACHE_DIR="./triton-cache/"
 export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 SEQ_LEN=4096
-# TRAIN_SAMPLES=50292968  # 206b tokens / 4096
-# LR_WARMUP_SAMPLES=40000
-# LR_DECAY_SAMPLES=50252968 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
-TRAIN_SAMPLES=2441406  # 10b tokens / 4096
-LR_WARMUP_SAMPLES=10000
-LR_DECAY_SAMPLES=2431406 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+TRAIN_SAMPLES=50292968  # 206b tokens / 4096
+LR_WARMUP_SAMPLES=40000
+LR_DECAY_SAMPLES=50252968 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+# TRAIN_SAMPLES=2441406  # 10b tokens / 4096
+# LR_WARMUP_SAMPLES=10000
+# LR_DECAY_SAMPLES=2431406 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
 
 # for contextual_parallel - context-parallel-size
 
