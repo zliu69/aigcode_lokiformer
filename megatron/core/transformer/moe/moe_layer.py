@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 
 import torch
 
+
 from megatron.core import parallel_state, tensor_parallel
 from megatron.core.transformer.mlp import MLPSubmodules
 from megatron.core.transformer.module import MegatronModule
@@ -15,7 +16,17 @@ from megatron.core.transformer.moe.token_dispatcher import (
     MoEAlltoAllTokenDispatcher,
 )
 from megatron.core.transformer.transformer_config import TransformerConfig
+from megatron.core.transformer.custom_layers.transformer_engine import (
+    TEDotProductAttention,
+    TELayerNormColumnParallelLinear,
+    TERowParallelLinear,
+    TERowParallelGroupedLinear,
+    TEColumnParallelGroupedLinear,
 
+)
+from megatron.core.transformer.spec_utils import build_module
+from megatron.core.transformer.spec_utils import ModuleSpec
+from megatron.core.transformer.custom_layers import transformer_engine
 
 class BaseMoELayer(MegatronModule, ABC):
     """Base class for a mixture of experts layer.
@@ -28,6 +39,7 @@ class BaseMoELayer(MegatronModule, ABC):
         super(BaseMoELayer, self).__init__(config)
         self.config = config
         self.expert_parallel_size = parallel_state.get_expert_model_parallel_world_size()
+        print("############# self.expert_parallel_size", self.expert_parallel_size) # 1
         assert self.expert_parallel_size > 0, "Expected non-negative expert parallel size"
 
         if self.config.moe_extended_tp:
@@ -36,6 +48,7 @@ class BaseMoELayer(MegatronModule, ABC):
         else:
             assert self.config.num_moe_experts % self.expert_parallel_size == 0
             self.num_local_experts = self.config.num_moe_experts // self.expert_parallel_size
+            print("############# self.num_local_experts", self.num_local_experts) # 8
             local_expert_indices_offset = (
                 parallel_state.get_expert_model_parallel_rank() * self.num_local_experts
             )
@@ -68,19 +81,51 @@ class MoELayer(BaseMoELayer):
     """
 
     def __init__(
-        self, config: TransformerConfig, submodules: MLPSubmodules = None, layer_number: int = None
+        self, config: TransformerConfig, submodules: MLPSubmodules, layer_number: int = None
     ):
-        self.submodules = submodules
+        print("1. Checking imports:")
+        print("TEColumnParallelGroupedLinear:", TEColumnParallelGroupedLinear)
+        print("TERowParallelGroupedLinear:", TERowParallelGroupedLinear)
+        if config.moe_grouped_gemm:
+            print("2. Creating new MLPSubmodules")
+            new_submodules = MLPSubmodules(
+                linear_fc1=TEColumnParallelGroupedLinear,
+                linear_fc2=TERowParallelGroupedLinear
+            )
+            print("3. New submodules created:")
+            print(f"Type of linear_fc1: {type(new_submodules.linear_fc1)}")
+            print(f"Value of linear_fc1: {new_submodules.linear_fc1}")
+            print(f"Type of linear_fc2: {type(new_submodules.linear_fc2)}")
+            print(f"Value of linear_fc2: {new_submodules.linear_fc2}")
+            self.submodules = new_submodules
+            print("4. After assignment:")
+            print(f"Type of self.submodules.linear_fc1: {type(self.submodules.linear_fc1)}")
+            print(f"Value of self.submodules.linear_fc1: {self.submodules.linear_fc1}")
+        else:
+            self.submodules = submodules
+
+        print("4. Final submodules:")
+        print("   linear_fc1:", self.submodules.linear_fc1)
+        print("   linear_fc2:", self.submodules.linear_fc2)
+        
         super(MoELayer, self).__init__(config=config, layer_number=layer_number)
+        print("config in MoE layer init", config)
+        print("moe_grouped_gemm:", self.config.moe_grouped_gemm)
         self.router = TopKRouter(config=self.config)
         if self.config.moe_grouped_gemm:
             if isinstance(self.submodules, MLPSubmodules):
+                
+                print("AAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                print("##################### self.submodules", self.submodules)
+                print("@@@@@@@@@@@@@@@@@@@@@@@ submodules", submodules)
                 self.experts = TEGroupedMLP(self.num_local_experts, self.config, self.submodules)
             else:
+                print("BBBBBBBBBBBBBBBBBBBBB")
                 self.experts = GroupedMLP(self.num_local_experts, self.config)
         else:
             assert isinstance(self.submodules, MLPSubmodules)
             self.experts = SequentialMLP(self.num_local_experts, self.config, self.submodules)
+        print("############# self.experts", self.experts)
         if config.moe_token_dispatcher_type == "allgather":
             self.token_dispatcher = MoEAllGatherTokenDispatcher(
                 self.num_local_experts, self.local_expert_indices, config=self.config

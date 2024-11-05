@@ -246,6 +246,7 @@ def train_valid_test_datasets_provider(train_val_test_num_samples):
         dataset_type = GPTDataset
 
     print_rank_0("> building train, validation, and test datasets for GPT ...")
+    print_rank_0(f"> train_val_test_num_samples: {train_val_test_num_samples}") # (50292968, 851968, 65536)
 
     train_ds, valid_ds, test_ds = BlendedMegatronDatasetBuilder(
         dataset_type,

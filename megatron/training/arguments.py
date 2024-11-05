@@ -555,7 +555,6 @@ def validate_args(args, defaults={}):
     # don't allow it to keep things simple
     if not args.add_position_embedding and args.position_embedding_type != 'rope':
         raise RuntimeError('--no-position-embedding is deprecated, use --position-embedding-type')
-
     # MoE Spec check
     if args.num_experts == 0:
         args.num_experts = None

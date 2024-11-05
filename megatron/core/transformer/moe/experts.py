@@ -31,7 +31,14 @@ from megatron.core.transformer.moe import grouped_gemm_util as gg
 from megatron.core.transformer.spec_utils import build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.transformer.utils import make_sharded_object_for_checkpoint
-
+from megatron.core.transformer.custom_layers.transformer_engine import (
+    # TEDotProductAttention,
+    # TELayerNormColumnParallelLinear,
+    # TERowParallelLinear,
+    TERowParallelGroupedLinear,
+    TEColumnParallelGroupedLinear,
+)
+# from megatron.training import print_rank_0
 
 class GroupedMLP(MegatronModule):
     """An efficient implementation of the Experts layer using CUTLASS GroupedGEMM.
@@ -43,6 +50,9 @@ class GroupedMLP(MegatronModule):
         super().__init__(config=config)
         self.config: TransformerConfig = config
         self.num_local_experts = num_local_experts
+        print(f"Initializing GroupedMLP with num_experts={self.num_local_experts}, "
+              f"hidden_size={config.hidden_size}, "
+              f"ffn_hidden_size={config.ffn_hidden_size}")
         gg.assert_grouped_gemm_is_available()
         assert (
             config.add_bias_linear == False
@@ -160,7 +170,6 @@ class GroupedMLP(MegatronModule):
                     incompatible_keys.unexpected_keys.remove(key)
 
         self.register_load_state_dict_post_hook(remove_extra_states_check)
-
     def forward(self, permuted_local_hidden_states, tokens_per_expert):
         if permuted_local_hidden_states.nelement() != 0:
             # Reshape the weights for the grouped GEMMs.
@@ -348,6 +357,11 @@ class TEGroupedMLP(MegatronModule):
 
     def __init__(self, num_local_experts, config: TransformerConfig, submodules: MLPSubmodules):
         super().__init__(config=config)
+        print("TEGroupedMLP init with submodules:", submodules) # MLPSubmodules(linear_fc1=None, linear_fc2=None)
+        print("TEGroupedMLP submodules type:", type(submodules))
+        if hasattr(submodules, 'linear_fc1'):
+            print("linear_fc1:", submodules.linear_fc1)
+            print("linear_fc1 type:", type(submodules.linear_fc1))
         self.moe_extended_tp = config.moe_extended_tp
         self.num_local_experts = num_local_experts
         self.input_size = self.config.hidden_size
@@ -356,6 +370,14 @@ class TEGroupedMLP(MegatronModule):
         ffn_hidden_size = self.config.ffn_hidden_size
         if self.config.gated_linear_unit:
             ffn_hidden_size *= 2
+        print("########### TEGroupedMLP  submodules", submodules)
+        # tmp hard code
+        # submodules.linear_fc1 = TEColumnParallelGroupedLinear
+        # submodules.linear_fc2 = TERowParallelGroupedLinear
+
+        # print("########### TEGroupedMLP  submodules after", submodules)
+        # print("########### TEGroupedMLP  submodules of linear_fc1 after", submodules.linear_fc1)
+        # print("########### TEGroupedMLP  submodules after of linear_fc2 ", submodules.linear_fc2)
 
         self.linear_fc1 = build_module(
             submodules.linear_fc1,
@@ -369,6 +391,18 @@ class TEGroupedMLP(MegatronModule):
             is_expert=True,
             tp_comm_buffer_name='fc1',
         )
+        # self.linear_fc1 = submodules.linear_fc1(
+        #     submodules.linear_fc1,
+        #     self.num_local_experts,
+        #     self.input_size,
+        #     ffn_hidden_size,
+        #     config=self.config,
+        #     init_method=self.config.init_method,
+        #     bias=self.config.add_bias_linear,
+        #     skip_bias_add=True,
+        #     is_expert=True,
+        #     tp_comm_buffer_name='fc1',
+        # )
 
         self.activation_func = self.config.activation_func
 
@@ -384,6 +418,18 @@ class TEGroupedMLP(MegatronModule):
             is_expert=True,
             tp_comm_buffer_name='fc2',
         )
+        # self.linear_fc2 = submodules.linear_fc2(
+        #     submodules.linear_fc2,
+        #     self.num_local_experts,
+        #     self.config.ffn_hidden_size,
+        #     self.config.hidden_size,
+        #     config=self.config,
+        #     init_method=self.config.output_layer_init_method,
+        #     bias=self.config.add_bias_linear,
+        #     skip_bias_add=True,
+        #     is_expert=True,
+        #     tp_comm_buffer_name='fc2',
+        # )
 
         def remove_extra_states_check(self, incompatible_keys):
             """
