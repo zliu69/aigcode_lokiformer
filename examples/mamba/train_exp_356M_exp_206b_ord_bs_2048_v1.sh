@@ -37,7 +37,7 @@ esac
 # order_data_path = ""
 # /cpfs01/shared/public/msm/workspace/large-context-llm/Megatron-LM/exp-preprocess-data/matrix-206b
 
-DATA_DIR="/cpfs01/shared/public/msm/workspace/large-context-llm/Megatron-LM/exp-preprocess-data/matrix-206b"
+DATA_DIR="/cpfs01/shared/public/msm/workspace/large-context-llm/megatron-exp/exp-preprocess-data/matrix-206b"
 DATA_PATH="
 ${DATA_DIR}/cc_en.0000_text_document 
 ${DATA_DIR}/cc_en.0001_text_document 
@@ -62,7 +62,7 @@ ${DATA_DIR}/instruction_all.0000_text_document
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/cpfs01/shared/public/sy/model/map_neo_7b"
 PROJECT_DIR="mamba"
-EXP_NAME="356M_exp_206b_ord_bs_2048_v2"
+EXP_NAME="356M_exp_206b_ord_bs_2048_v3_attn_ratio_low"
 LOG_DIR="./logs/${EXP_NAME}"
 # LOG_THROUGHPUT=true
 

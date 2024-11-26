@@ -2,7 +2,7 @@
 from typing import Optional
 from megatron.core.fusions.fused_bias_dropout import get_bias_dropout_add
 from megatron.core.tensor_parallel.layers import ColumnParallelLinear, RowParallelLinear
-from megatron.core.ssm.mamba_block import MambaStack, MambaMoEStack, MambaStackSubmodules, MambaMoEStackSubmodules
+from megatron.core.ssm.mamba_block_v2 import MambaStack, MambaMoEStack, MambaStackSubmodules, MambaMoEStackSubmodules
 from megatron.core.ssm.mamba_layer import MambaLayer, MambaLayerSubmodules
 from megatron.core.ssm.mamba_mixer import MambaMixer, MambaMixerSubmodules
 from megatron.core.transformer.moe.moe_layer import MoELayer
@@ -93,14 +93,14 @@ from megatron.core.transformer.moe.experts import GroupedMLP, SequentialMLP, TEG
 # self.config.moe_grouped_gemm = True
 # self.config.moe_aux_loss_coeff = 1e-2
 # self.config.moe_token_dispatcher_type = 'alltoall'
-moe_config = {
-    "num_moe_experts": 8,
-    "moe_router_topk": 2,
-    "moe_router_load_balancing_type": "aux_loss",
-    "moe_grouped_gemm": True,
-    "moe_aux_loss_coeff": 1e-2,
-    "moe_token_dispatcher_type": "alltoall",
-}
+# moe_config = {
+#     "num_moe_experts": 8,
+#     "moe_router_topk": 2,
+#     "moe_router_load_balancing_type": "aux_loss",
+#     "moe_grouped_gemm": True,
+#     "moe_aux_loss_coeff": 1e-2,
+#     "moe_token_dispatcher_type": "alltoall",
+# }
 mamba_moe_stack_spec_opt = ModuleSpec(
     module=MambaMoEStack,
     submodules=MambaMoEStackSubmodules(

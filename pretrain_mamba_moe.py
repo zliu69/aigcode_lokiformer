@@ -84,7 +84,7 @@ def model_provider(pre_process=True, post_process=True) -> MambaMoEModel:
     else:
         raise("You must provide a valid Mamba layer spec!")
     print_rank_0(f"@@@@@@@@@@@@@@@@ config before moe setting: {config}")
-    # set moe related params here
+    # # set moe related params here
     config.num_moe_experts = 8
     config.moe_router_topk = 2
     config.moe_router_load_balancing_type = "aux_loss"

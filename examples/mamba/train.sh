@@ -2,7 +2,7 @@
 
 # Use: ./train.sh <data-path> <tokenizer-path>
 
-MODEL_SCALE="8B" # or "8B"
+MODEL_SCALE="800M" # or "8B"
 
 case "${MODEL_SCALE}" in
     "800M")
@@ -32,7 +32,7 @@ VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
 MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2//merges.txt"
 TOKENIZER_PATH="/cpfs01/shared/public/sy/model/gpt2"
 PROJECT_DIR="mamba"
-EXP_NAME="8B_bs_32_seq_len_4096_tp8"
+EXP_NAME="params_cnt_800M"
 LOG_DIR="./logs"
 # LOG_THROUGHPUT=true
 

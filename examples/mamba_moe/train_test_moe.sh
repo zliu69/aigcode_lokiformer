@@ -4,6 +4,8 @@
 
 MODEL_SCALE="450M" # or "8B"
 
+# in moe setting  450M - 1.22b
+
 case "${MODEL_SCALE}" in
     "356M")
         TENSOR_MODEL_PARALLEL_SIZE=1
@@ -12,12 +14,12 @@ case "${MODEL_SCALE}" in
         NUM_ATTENTION_HEADS=8
         GLOBAL_BATCH_SIZE=2048
         ;;
-    "450M")
+    "450M") 
         TENSOR_MODEL_PARALLEL_SIZE=1
         NUM_LAYERS=48
         HIDDEN_SIZE=1024
         NUM_ATTENTION_HEADS=16
-        GLOBAL_BATCH_SIZE=128
+        GLOBAL_BATCH_SIZE=2048
         ;;
     "8B")
         TENSOR_MODEL_PARALLEL_SIZE=4
@@ -62,8 +64,9 @@ ${DATA_DIR}/instruction_all.0000_text_document
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/cpfs01/shared/public/sy/model/map_neo_7b"
 PROJECT_DIR="mamba_moe"
-EXP_NAME="mamba_moe_arch_test_v2_tegroupmlp"
+EXP_NAME="mamba_moe_arch_450M_tegroupmlp"
 LOG_DIR="./logs/${EXP_NAME}"
+mkdir -p ${LOG_DIR}
 # LOG_THROUGHPUT=true
 
 
@@ -139,8 +142,8 @@ options=" \
        --adam-beta1 0.9 \
        --adam-beta2 0.95 \
        --log-interval 10 \
-       --save-interval 2000 \
-       --eval-interval 2000 \
+       --save-interval 1000 \
+       --eval-interval 1000 \
        --eval-iters 32 \
        --bf16 \
        --use-mcore-models \
