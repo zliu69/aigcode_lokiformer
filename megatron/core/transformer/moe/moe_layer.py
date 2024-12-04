@@ -87,27 +87,28 @@ class MoELayer(BaseMoELayer):
         # print("1. Checking imports:")
         # print("TEColumnParallelGroupedLinear:", TEColumnParallelGroupedLinear)
         # print("TERowParallelGroupedLinear:", TERowParallelGroupedLinear)
-        if config.moe_grouped_gemm:
-            print("2. Creating new MLPSubmodules")
-            new_submodules = MLPSubmodules(
-                linear_fc1=TEColumnParallelGroupedLinear,
-                linear_fc2=TERowParallelGroupedLinear
-            )
+        # if config.moe_grouped_gemm:
+        #     print("2. Creating new MLPSubmodules")
+        #     new_submodules = MLPSubmodules(
+        #         linear_fc1=TEColumnParallelGroupedLinear,
+        #         linear_fc2=TERowParallelGroupedLinear
+        #     )
             # print("3. New submodules created:")
             # print(f"Type of linear_fc1: {type(new_submodules.linear_fc1)}")
             # print(f"Value of linear_fc1: {new_submodules.linear_fc1}")
             # print(f"Type of linear_fc2: {type(new_submodules.linear_fc2)}")
             # print(f"Value of linear_fc2: {new_submodules.linear_fc2}")
-            self.submodules = new_submodules
+            # self.submodules = new_submodules
             # print("4. After assignment:")
             # print(f"Type of self.submodules.linear_fc1: {type(self.submodules.linear_fc1)}")
             # print(f"Value of self.submodules.linear_fc1: {self.submodules.linear_fc1}")
-        else:
-            self.submodules = submodules
+        # else:
+        #     self.submodules = submodules
 
         # print("4. Final submodules:")
         # print("   linear_fc1:", self.submodules.linear_fc1)
         # print("   linear_fc2:", self.submodules.linear_fc2)
+        self.submodules = submodules
         
         super(MoELayer, self).__init__(config=config, layer_number=layer_number)
         print("config in MoE layer init", config)
@@ -117,7 +118,7 @@ class MoELayer(BaseMoELayer):
             if isinstance(self.submodules, MLPSubmodules):
                 
                 # print("AAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-                # print("##################### self.submodules", self.submodules)
+                print("##################### self.submodules", self.submodules)
                 # print("@@@@@@@@@@@@@@@@@@@@@@@ submodules", submodules)
                 self.experts = TEGroupedMLP(self.num_local_experts, self.config, self.submodules)
             else:
@@ -126,7 +127,7 @@ class MoELayer(BaseMoELayer):
         else:
             assert isinstance(self.submodules, MLPSubmodules)
             self.experts = SequentialMLP(self.num_local_experts, self.config, self.submodules)
-        print("############# self.experts", self.experts)
+        # print("############# self.experts", self.experts)
         if config.moe_token_dispatcher_type == "allgather":
             self.token_dispatcher = MoEAllGatherTokenDispatcher(
                 self.num_local_experts, self.local_expert_indices, config=self.config

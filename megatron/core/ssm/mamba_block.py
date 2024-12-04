@@ -272,12 +272,13 @@ class MambaMoEStack(MegatronModule):
         print_rank_0(f"########## layer_type_list: {layer_type_list}")
         print_rank_0(f"########## self.config: {self.config}")
         # manually set moe setting
-        # self.config.num_moe_experts = 8
+        # self.config.num_moe_experts = 16
         # self.config.moe_router_topk = 2
         # self.config.moe_router_load_balancing_type = "aux_loss"
         # self.config.moe_grouped_gemm = True
         # self.config.moe_aux_loss_coeff = 1e-2
         # self.config.moe_token_dispatcher_type = 'alltoall'
+        # self.config.moe_per_layer_logging = True
 
         
         pp_layer_offset = 0

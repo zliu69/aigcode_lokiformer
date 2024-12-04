@@ -201,6 +201,34 @@ class TopKRouter(Router):
             self.config.num_layers,
             reduce_group=sequence_partition_group,
         )
+        # Track expert assignment metrics
+        save_to_aux_losses_tracker(
+            name="tokens_per_expert",
+            loss=num_local_tokens_per_expert.float().mean(),
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            reduce_group=sequence_partition_group,
+        )
+        
+        # Track expert utilization (what percentage of experts are being used)
+        expert_utilization = (num_local_tokens_per_expert > 0).float().mean()
+        save_to_aux_losses_tracker(
+            name="expert_utilization",
+            loss=expert_utilization,
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            reduce_group=sequence_partition_group,
+        )
+        
+        # Track max tokens per expert to monitor load imbalance
+        max_tokens = num_local_tokens_per_expert.float().max()
+        save_to_aux_losses_tracker(
+            name="max_tokens_per_expert",
+            loss=max_tokens,
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            reduce_group=sequence_partition_group,
+        )
         activation = MoEAuxLossAutoScaler.apply(activation, aux_loss)
         return activation
 
@@ -272,7 +300,16 @@ class TopKRouter(Router):
             scores, indices = self.aux_loss_load_balancing(logits)
         elif self.routing_type == "none":
             # A naive top-k routing without load balancing
-            scores, indices, _ = topk_softmax_with_capacity(
+            # scores, indices, _ = topk_softmax_with_capacity(
+            #     logits,
+            #     self.topk,
+            #     capacity_factor=self.config.moe_expert_capacity_factor,
+            #     pad_to_capacity=self.config.moe_pad_expert_input_to_capacity,
+            #     drop_policy=self.config.moe_token_drop_policy,
+            #     use_pre_softmax=self.config.moe_router_pre_softmax,
+            # )
+            # modify it to add experts assignment info 
+            scores, indices, tokens_per_expert = topk_softmax_with_capacity(
                 logits,
                 self.topk,
                 capacity_factor=self.config.moe_expert_capacity_factor,
@@ -280,6 +317,24 @@ class TopKRouter(Router):
                 drop_policy=self.config.moe_token_drop_policy,
                 use_pre_softmax=self.config.moe_router_pre_softmax,
             )
+            #Track expert utilization (what percentage of experts are being used)
+            expert_utilization = (tokens_per_expert > 0).float().mean()
+            save_to_aux_losses_tracker(
+                name="expert_utilization",
+                loss=expert_utilization,
+                layer_number=self.layer_number,
+                num_layers=self.config.num_layers
+            )
+            
+            # Optionally track max tokens per expert to monitor load imbalance
+            max_tokens = tokens_per_expert.float().max()
+            save_to_aux_losses_tracker(
+                name="max_tokens_per_expert",
+                loss=max_tokens,
+                layer_number=self.layer_number,
+                num_layers=self.config.num_layers
+            )
+
         else:
             raise ValueError(f"Unsupported MoE routing type: {self.routing_type}")
 

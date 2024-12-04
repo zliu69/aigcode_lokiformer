@@ -50,9 +50,9 @@ class GroupedMLP(MegatronModule):
         super().__init__(config=config)
         self.config: TransformerConfig = config
         self.num_local_experts = num_local_experts
-        print(f"Initializing GroupedMLP with num_experts={self.num_local_experts}, "
-              f"hidden_size={config.hidden_size}, "
-              f"ffn_hidden_size={config.ffn_hidden_size}")
+        # print(f"Initializing GroupedMLP with num_experts={self.num_local_experts}, "
+        #       f"hidden_size={config.hidden_size}, "
+        #       f"ffn_hidden_size={config.ffn_hidden_size}")
         gg.assert_grouped_gemm_is_available()
         assert (
             config.add_bias_linear == False

@@ -223,6 +223,7 @@ def pretrain(
 
     # Initalize and get arguments, timers, and Tensorboard writer.
     # Init wandb writer
+    # validates args here
     initialize_megatron(
         extra_args_provider=extra_args_provider,
         args_defaults=args_defaults,
@@ -268,6 +269,7 @@ def pretrain(
     # Model, optimizer, and learning rate.
     timers('model-and-optimizer-setup', log_level=0).start(barrier=True)
     app_metrics['app_build_optimizer_start_time'] = one_logger_utils.get_timestamp_in_ms()
+    # call model provider her -- moe setting ready
     model, optimizer, opt_param_scheduler = setup_model_and_optimizer(
         model_provider, model_type)
 
@@ -276,6 +278,7 @@ def pretrain(
                    'scheduler are built')
     app_metrics['app_build_optimizer_finish_time'] = one_logger_utils.get_timestamp_in_ms()
     config = get_model_config(model[0])
+    # print_rank_0(f"######### config in pretrain func: {config}")
 
     # Data stuff.
     app_metrics['app_build_dataiters_start_time'] = one_logger_utils.get_timestamp_in_ms()
@@ -872,9 +875,15 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
                 mem_stats["allocation.all.current"],
                 iteration,
             )
-    if args.num_experts is not None:
-        moe_loss_scale = 1 / get_num_microbatches()
-        track_moe_metrics(moe_loss_scale, iteration, writer, wandb_writer, total_loss_dict, args.moe_per_layer_logging)
+    # print_rank_0(f"########## training args.num_experts: {args.num_experts}")
+    # args are from training script
+    # if args.num_experts is not None:
+    #     moe_loss_scale = 1 / get_num_microbatches()
+    #     track_moe_metrics(moe_loss_scale, iteration, writer, wandb_writer, total_loss_dict, args.moe_per_layer_logging)
+
+    # modify it to change the condition for moe modification
+    moe_loss_scale = 1 / get_num_microbatches()
+    track_moe_metrics(moe_loss_scale, iteration, writer, wandb_writer, total_loss_dict, args.moe_per_layer_logging)
 
     if iteration % args.log_interval == 0:
         elapsed_time = timers('interval-time').elapsed(barrier=True)

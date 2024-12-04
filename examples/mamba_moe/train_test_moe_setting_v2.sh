@@ -26,7 +26,7 @@ case "${MODEL_SCALE}" in
         NUM_LAYERS=56
         HIDDEN_SIZE=4096
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=32
+        GLOBAL_BATCH_SIZE=128
         ;;
     *)
         echo "Invalid version specified"
@@ -65,7 +65,7 @@ ${DATA_DIR}/instruction_all.0000_text_document
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/cpfs01/shared/public/sy/model/map_neo_7b"
 PROJECT_DIR="mamba_moe"
-EXP_NAME="mamba_moe_setting_v2"
+EXP_NAME="mamba_moe_setting_v2_bs_128"
 LOG_DIR="./logs/${EXP_NAME}"
 mkdir -p ${LOG_DIR}
 # LOG_THROUGHPUT=true
@@ -148,7 +148,7 @@ options=" \
        --eval-iters 32 \
        --bf16 \
        --use-mcore-models \
-       --spec megatron.core.models.mamba.mamba_layer_moe_specs_opt mamba_moe_stack_spec_opt \
+       --spec megatron.core.models.mamba.mamba_layer_moe_specs mamba_moe_stack_spec \
        --no-create-attention-mask-in-dataloader \
        --wandb-project ${PROJECT_DIR} \
        --wandb-exp-name ${EXP_NAME} \
