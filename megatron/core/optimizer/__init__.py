@@ -41,6 +41,7 @@ from .optimizer_config import OptimizerConfig
 logger = logging.getLogger(__name__)
 
 
+
 def _get_param_groups(
     model_chunks: List[MegatronModule],
     no_weight_decay_cond: Optional[Callable],
@@ -286,18 +287,22 @@ def _get_megatron_optimizer_based_on_param_groups(
                         "exp_avg_sq_dtype": config.exp_avg_sq_dtype,
                     }
                 )
-
-            optimizer = Adam(**kwargs)
-
-            def init_state_fn(opt, config=None):
-                for group in opt.param_groups:
-                    for p in group['params']:
-                        if len(opt.state[p]) == 0:
-                            if config is None or not config.use_precision_aware_optimizer:
-                                opt.state[p]['exp_avg'] = torch.zeros_like(p.data)
-                                opt.state[p]['exp_avg_sq'] = torch.zeros_like(p.data)
-                            else:
-                                opt.initialize_state(p)
+            if config.use_bf16mv_optimizer:
+                from .bf16mv_optimizer import TritonAdamW
+                kwargs.update({"use_decouple_grad": True, 'bf16_mv': True})
+                optimizer = TritonAdamW(**kwargs)
+                init_state_fn = None
+            else:
+                optimizer = Adam(**kwargs)
+                def init_state_fn(opt, config=None):
+                    for group in opt.param_groups:
+                        for p in group['params']:
+                            if len(opt.state[p]) == 0:
+                                if config is None or not config.use_precision_aware_optimizer:
+                                    opt.state[p]['exp_avg'] = torch.zeros_like(p.data)
+                                    opt.state[p]['exp_avg_sq'] = torch.zeros_like(p.data)
+                                else:
+                                    opt.initialize_state(p)
 
         elif config.optimizer == 'sgd':
             optimizer = SGD(

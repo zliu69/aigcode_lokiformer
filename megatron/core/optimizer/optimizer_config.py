@@ -16,6 +16,8 @@ class OptimizerConfig:
     optimizer: str = 'adam'
     """Optimizer to use (one of Adam or SGD)."""
 
+    use_bf16mv_optimizer: bool = False
+
     lr: Optional[float] = None
     """Initial learning rate. Depending on decay style and initial warmup, the learning rate at each
        iteration would be different.
@@ -166,6 +168,8 @@ class OptimizerConfig:
                     '--use-precision-aware-optimizer requires FusedAdam from TransformerEngine, '
                     'but not found.'
                 )
+        elif self.use_bf16mv_optimizer:
+            pass
         else:
             assert (
                 self.main_grads_dtype == torch.float32

@@ -384,6 +384,10 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                         # When using precision-aware optimizer, main params are held by FusedAdam.
                         shard_main_param = None
 
+                    # Store handle to main_param.
+                    model_param.main_param = shard_main_param
+                    model_param.main_param_sharded = True
+
                     # Add to group.
                     model_float16_params_this_group.append(model_param)
                     shard_float16_params_this_group.append(shard_model_param)
@@ -410,7 +414,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                     )
 
             # Update optimizer's params.
-            if not config.use_precision_aware_optimizer:
+            if not config.use_precision_aware_optimizer or config.use_bf16mv_optimizer:
                 group_range["orig_group"]["params"] = [
                     *shard_fp32_params_this_group,
                     *shard_fp32_from_float16_params_this_group,
@@ -482,9 +486,8 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
         self.ddp_config = self.model_chunks[0].ddp_config
         for model_chunk in self.model_chunks:
             assert self.ddp_config == model_chunk.ddp_config
-
         assert (
-            isinstance(optimizer, Adam) or optimizer is None
+            isinstance(optimizer, Adam) or optimizer is None or self.config.use_bf16mv_optimizer
         ), "Only Adam currently supported, due to checkpointing requirements."
 
         # when freezing sub-models we have no real optimizer
@@ -534,6 +537,19 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
             )
             self.gbuf_ranges.append(self._build_gbuf_range_map(buffer))
         self.model_param_gbuf_map = self._build_model_param_gbuf_map(self.gbuf_ranges)
+
+        # Add main_param field to each parameter. We will use this fp32 copy to compute
+        # the param norm.
+        # For parameters with optimizer state on this rank, None will be overwritten by
+        # the corresponding sharded main_param tensor.
+        for param_group in self.optimizer.param_groups:
+            # For all the parameters in this group.
+            for param in param_group['params']:
+                if param.requires_grad:
+                    # fp32 copy only needed for 16-bit parameters.
+                    if param.type() in ['torch.cuda.HalfTensor', 'torch.cuda.BFloat16Tensor']:
+                        param.main_param = None
+                        param.main_param_sharded = True
 
         # Optimizer ranges.
         (self.model_param_group_index_map, self.opt_group_ranges) = (
@@ -589,7 +605,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
         state_dict = {}
 
         # Extract 'step', for non-Apex/TE support.
-        if not HAVE_APEX_OR_TE:
+        if not HAVE_APEX_OR_TE and not self.config.use_bf16mv_optimizer:
             steps = list(set([s["step"].item() for s in inner_state_dict["state"].values()]))
             assert len(steps) == 1
             step = steps[0]
@@ -598,7 +614,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
         state_dict['optimizer'] = {k: v for k, v in inner_state_dict.items() if k != "state"}
         for param_group in state_dict["optimizer"]["param_groups"]:
             del param_group["params"]
-            if not HAVE_APEX_OR_TE:
+            if not HAVE_APEX_OR_TE and not self.config.use_bf16mv_optimizer:
                 # Native PyTorch param group requires step (i.e., iteration).
                 param_group["step"] = step
 
@@ -676,8 +692,14 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                             init_shard = lambda: torch.empty(
                                 (numel,), dtype=torch.float32, device=torch.cuda.current_device()
                             )
+                            if self.config.use_bf16mv_optimizer:
+                                init_shard_bf16 = lambda: torch.empty(
+                                        (numel,), dtype=torch.bfloat16, device=torch.cuda.current_device()
+                                    )
+                                tensors = {"exp_avg": init_shard_bf16(), "exp_avg_sq": init_shard_bf16()}
+                            else:
+                                tensors = {"exp_avg": init_shard(), "exp_avg_sq": init_shard()}
 
-                            tensors = {"exp_avg": init_shard(), "exp_avg_sq": init_shard()}
                             if self.config.use_precision_aware_optimizer:
                                 tensors["master_param"] = init_shard()
                             state_dict_state.append((state_order, tensors))
@@ -691,7 +713,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
             state_dict_state = inner_state_dict["state"]
 
         # Extract 'step', for non-Apex/TE support.
-        if not HAVE_APEX_OR_TE:
+        if not HAVE_APEX_OR_TE and not self.config.use_bf16mv_optimizer:
             steps = list(set([g["step"] for g in state_dict["optimizer"]["param_groups"]]))
             assert len(steps) == 1
             step = torch.tensor(steps[0], dtype=torch.float)
@@ -727,7 +749,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
             sharding_type = state_dict['param_state_sharding_type']
             logger.info(f'Loading distributed optimizer sharded state of type {sharding_type}')
             if sharding_type == 'dp_zero_gather_scatter':
-                self.load_parameter_state_from_dp_zero(param_state)
+                self.load_parameter_state_from_dp_zero(param_state)       
             elif sharding_type == 'fully_sharded_bucket_space':
                 self.load_parameter_state_from_fs_bucket_space(param_state)
             elif sharding_type == 'fully_sharded_model_space':
@@ -1676,7 +1698,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
         for groups in total_groups:
             for group in groups:
                 _zero_grad_group_helper(
-                    group, set_to_none, self.config.use_precision_aware_optimizer
+                    group, set_to_none, self.config.use_precision_aware_optimizer or self.config.use_bf16mv_optimizer
                 )
 
     def _collect_main_grad_data_for_unscaling(self):
@@ -1684,7 +1706,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
         Note: this should be equivalent to the float-16 optimizer's method,
         but written differently, so the two should be combined.
         """
-        if self.config.use_precision_aware_optimizer:
+        if self.config.use_precision_aware_optimizer or self.config.use_bf16mv_optimizer:
             return [
                 param.decoupled_grad.data
                 for group in self.optimizer.param_groups
@@ -1736,7 +1758,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
 
                     model_grad = model_param.main_grad
                     shard_model_grad = model_grad.view(-1)[param_range.start : param_range.end]
-                    if self.config.use_precision_aware_optimizer:
+                    if self.config.use_precision_aware_optimizer or self.config.use_bf16mv_optimizer: 
                         # Pytorch requires a param and its' grad to be the same dtype, but we want
                         # their types to be different in precision-aware optimizer. So we use
                         # ".decoupled_grad" to replace ".grad".

@@ -844,16 +844,16 @@ class ColumnParallelLinear(torch.nn.Module):
             world_size > 1 and not self.sequence_parallel and not self.disable_grad_reduce
         )
 
-        if config.gradient_accumulation_fusion and not _grad_accum_fusion_available:
-            raise RuntimeError(
-                "ColumnParallelLinear was called with gradient_accumulation_fusion set "
-                "to True but the custom CUDA extension fused_weight_gradient_mlp_cuda "
-                "module is not found. To use gradient_accumulation_fusion you must "
-                "install APEX with --cpp_ext and --cuda_ext. For example: "
-                "pip install --global-option=\"--cpp_ext\" --global-option=\"--cuda_ext .\" "
-                "Note that the extension requires CUDA>=11. Otherwise, you must turn off "
-                "gradient accumulation fusion."
-            )
+        # if config.gradient_accumulation_fusion and not _grad_accum_fusion_available:
+        #     raise RuntimeError(
+        #         "ColumnParallelLinear was called with gradient_accumulation_fusion set "
+        #         "to True but the custom CUDA extension fused_weight_gradient_mlp_cuda "
+        #         "module is not found. To use gradient_accumulation_fusion you must "
+        #         "install APEX with --cpp_ext and --cuda_ext. For example: "
+        #         "pip install --global-option=\"--cpp_ext\" --global-option=\"--cuda_ext .\" "
+        #         "Note that the extension requires CUDA>=11. Otherwise, you must turn off "
+        #         "gradient accumulation fusion."
+        #     )
         self.gradient_accumulation_fusion = config.gradient_accumulation_fusion
 
         if self.allreduce_dgrad and self.sequence_parallel:

@@ -402,10 +402,10 @@ def validate_args(args, defaults={}):
     dtype_map = {
         'fp32': torch.float32, 'bf16': torch.bfloat16, 'fp16': torch.float16, 'fp8': torch.uint8,
     }
-    args.main_grads_dtype = dtype_map[args.main_grads_dtype]
-    args.main_params_dtype = dtype_map[args.main_params_dtype]
-    args.exp_avg_dtype = dtype_map[args.exp_avg_dtype]
-    args.exp_avg_sq_dtype = dtype_map[args.exp_avg_sq_dtype]
+    args.main_grads_dtype = dtype_map[args.main_grads_dtype] if isinstance(args.main_grads_dtype, str) else args.main_grads_dtype
+    args.main_params_dtype = dtype_map[args.main_params_dtype] if isinstance(args.main_params_dtype, str) else args.main_params_dtype
+    args.exp_avg_dtype = dtype_map[args.exp_avg_dtype] if isinstance(args.exp_avg_dtype, str) else args.exp_avg_dtype
+    args.exp_avg_sq_dtype = dtype_map[args.exp_avg_sq_dtype] if isinstance(args.exp_avg_sq_dtype, str) else args.exp_avg_sq_dtype
 
     if args.fp8_param_gather:
         assert args.use_distributed_optimizer, \
@@ -438,6 +438,9 @@ def validate_args(args, defaults={}):
             if args.rank == 0:
                 print('accumulate and all-reduce gradients in fp32 for '
                       'bfloat16 data type.', flush=True)
+        
+        if args.use_bf16mv_optimizer and args.main_grads_dtype == torch.bfloat16:
+            args.accumulate_allreduce_grads_in_fp32 = False
 
     if args.rank == 0:
         print('using {} for parameters ...'.format(args.params_dtype),
@@ -753,6 +756,7 @@ def validate_args(args, defaults={}):
             args.no_load_rng = True
             print('Warning: disabling --no-load-rng for upcycling.')
 
+    assert not (args.use_bf16mv_optimizer and args.use_precision_aware_optimizer), "set one only"
     # Print arguments.
     _print_args("arguments", args)
 
@@ -1847,7 +1851,7 @@ def _add_tokenizer_args(parser):
 def _add_data_args(parser):
     group = parser.add_argument_group(title='data and dataloader')
 
-    group.add_argument('--data-path', nargs='*', default=None,
+    group.add_argument('--data-path', nargs='*', default=None, 
                        help='The weight and prefix list for a set of train, validation, and test'
                        'datasets which split according to --split. The accepted formats are: '
                        '(1) a single prefix, '
@@ -2200,4 +2204,5 @@ def _add_experimental_args(parser):
                        help='Dtype of exp_avg when enabling precision-aware-optimizer')
     group.add_argument('--exp-avg-sq-dtype', default='fp32', choices=['fp32', 'fp16', 'fp8'],
                        help='Dtype of exp_avg_sq when enabling precision-aware-optimizer')
+    group.add_argument('--use-bf16mv-optimizer', action='store_true')
     return parser

@@ -353,6 +353,8 @@ def get_blend_and_blend_per_split(args):
                 blend = get_blend_from_list(f.read().split())
         else:
             assert args.data_path is not None
+            # args.data_path = ['1.0', '/mnt/workspace/mdy/data/train_data/megatron_data_messages_document']
+            print(f'mdymdymdymdy:{args.data_path}')
             blend = get_blend_from_list(args.data_path)
     elif use_per_split_data_path:
         if args.per_split_data_args_path is not None:

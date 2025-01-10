@@ -64,6 +64,8 @@ def get_blend_from_list(
         weight_per_dataset = None
         raw_prefix_per_dataset = blend
     else:
+        # print(blend)
+        # print('mdy'*10)
         raw_weight_per_dataset, raw_prefix_per_dataset = zip(
             *[(blend[i], blend[i + 1]) for i in range(0, len(blend), 2)]
         )
