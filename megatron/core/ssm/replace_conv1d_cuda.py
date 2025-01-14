@@ -1,0 +1,7 @@
+import importlib
+import causal_conv1d_triton
+
+moudle = importlib.import_module('mamba_ssm.ops.triton.ssd_combined')
+moudle.causal_conv1d_cuda = causal_conv1d_triton
+
+trigger = None
