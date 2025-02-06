@@ -56,11 +56,19 @@ class MLP(MegatronModule):
         super().__init__(config=config)
 
         self.config: TransformerConfig = config
-
+        # assert self.config.moe_router_topk > 0, "cgc mlp after moe layer, so topK must gt 0."
+        # if self.config.moe_output_connection_type == "cat":
+        #     if not input_size:
+        #         self.input_size = self.config.hidden_size * (self.config.moe_router_topk + self.config.shared_experts_num)
+        #     else:
+        #         self.input_size = input_size
+        # else:
         self.input_size = input_size if input_size != None else self.config.hidden_size
-
+            
+        # self.input_size = input_size if input_size != None else self.config.hidden_size
+        print("### MLP input size: {}\n is_expert: {}\n".format(self.input_size, is_expert))
         # If this is a gated linear unit we double the output width, see https://arxiv.org/pdf/2002.05202.pdf
-        ffn_hidden_size = self.config.ffn_hidden_size
+        ffn_hidden_size = self.config.ffn_hidden_size if not input_size else self.input_size * 2
         if self.config.gated_linear_unit:
             ffn_hidden_size *= 2
 
@@ -74,7 +82,7 @@ class MLP(MegatronModule):
             bias=self.config.add_bias_linear,
             skip_bias_add=True,
             is_expert=is_expert,
-            tp_comm_buffer_name='fc1',
+            tp_comm_buffer_name='moe_fc1' if is_expert else 'mlp_fc1',
         )
 
         self.activation_func = self.config.activation_func
@@ -89,7 +97,7 @@ class MLP(MegatronModule):
             input_is_parallel=True,
             skip_bias_add=True,
             is_expert=is_expert,
-            tp_comm_buffer_name='fc2',
+            tp_comm_buffer_name='moe_fc2' if is_expert else 'mlp_fc2',
         )
 
     def forward(self, hidden_states):
@@ -128,6 +136,131 @@ class MLP(MegatronModule):
         # [s, b, h]
         output, output_bias = self.linear_fc2(intermediate_parallel)
 
+        return output, output_bias
+
+    def sharded_state_dict(
+        self, prefix: str = '', sharded_offsets: tuple = (), metadata: Optional[dict] = None
+    ) -> ShardedStateDict:
+        sharded_state_dict = {}
+        for name, module in self._modules.items():
+            sub_sd = module.sharded_state_dict(f'{prefix}{name}.', sharded_offsets, metadata)
+            if self.config.gated_linear_unit and name == 'linear_fc1':
+                assert f'{prefix}{name}.weight' in sub_sd, sub_sd.keys()
+                for k, v in sub_sd.items():
+                    if k in (f'{prefix}{name}.weight', f'{prefix}{name}.bias'):
+                        sub_sd[k] = apply_swiglu_sharded_factory(v, sharded_offsets)
+            sharded_state_dict.update(sub_sd)
+        return sharded_state_dict
+    
+
+class CGC_MLP(MegatronModule):
+    """
+    MLP will take the input with h hidden state, project it to 4*h
+    hidden dimension, perform nonlinear transformation, and project the
+    state back into h hidden dimension.
+
+
+    Returns an output and a bias to be added to the output.
+    If config.add_bias_linear is False, the bias returned is None.
+
+    We use the following notation:
+     h: hidden size
+     p: number of tensor model parallel partitions
+     b: batch size
+     s: sequence length
+    """
+
+    def __init__(
+        self,
+        config: TransformerConfig,
+        submodules: MLPSubmodules,
+        is_expert: bool = False,
+        input_size: int = None,
+    ):
+        super().__init__(config=config)
+
+        self.config: TransformerConfig = config
+
+        assert self.config.moe_router_topk > 0, "cgc mlp after moe layer, so topK must gt 0."
+        if self.config.moe_output_connection_type == "cat":
+            if not input_size:
+                self.input_size = self.config.hidden_size * (self.config.moe_router_topk + self.config.shared_experts_num)
+            else:
+                self.input_size = input_size
+        else:
+            self.input_size = input_size if input_size != None else self.config.hidden_size
+            
+        # self.input_size = input_size if input_size != None else self.config.hidden_size
+        print("### MLP input size: {}\n is_expert: {}\n".format(self.input_size, is_expert))
+        # If this is a gated linear unit we double the output width, see https://arxiv.org/pdf/2002.05202.pdf
+        ffn_hidden_size = self.config.ffn_hidden_size if not input_size else self.input_size * 2
+        if self.config.gated_linear_unit:
+            ffn_hidden_size *= 2
+        # print("### CGC_MLP inputsize: {}\n".format(self.input_size))
+        self.linear_fc1 = build_module(
+            submodules.linear_fc1,
+            self.input_size,
+            ffn_hidden_size,
+            config=self.config,
+            init_method=self.config.init_method,
+            gather_output=False,
+            bias=self.config.add_bias_linear,
+            skip_bias_add=True,
+            is_expert=is_expert,
+            tp_comm_buffer_name='mlp_fc1',
+        )
+
+        self.activation_func = self.config.activation_func
+
+        self.linear_fc2 = build_module(
+            submodules.linear_fc2,
+            self.config.ffn_hidden_size,
+            self.config.hidden_size,
+            config=self.config,
+            init_method=self.config.output_layer_init_method,
+            bias=self.config.add_bias_linear,
+            input_is_parallel=True,
+            skip_bias_add=True,
+            is_expert=is_expert,
+            tp_comm_buffer_name='mlp_fc2',
+        )
+
+    def forward(self, hidden_states):
+
+        # [s, b, 4 * h/p]
+        intermediate_parallel, bias_parallel = self.linear_fc1(hidden_states)
+
+        if self.config.bias_activation_fusion:
+            if self.activation_func == F.gelu:
+                if self.config.gated_linear_unit:
+                    intermediate_parallel = bias_geglu_impl(intermediate_parallel, bias_parallel)
+                else:
+                    assert self.config.add_bias_linear is True
+                    intermediate_parallel = bias_gelu_impl(intermediate_parallel, bias_parallel)
+            elif self.activation_func == F.silu and self.config.gated_linear_unit:
+                intermediate_parallel = bias_swiglu_impl(
+                    intermediate_parallel,
+                    bias_parallel,
+                    self.config.activation_func_fp8_input_store,
+                )
+            else:
+                raise ValueError("Only support fusion of gelu and swiglu")
+        else:
+            if bias_parallel is not None:
+                intermediate_parallel = intermediate_parallel + bias_parallel
+            if self.config.gated_linear_unit:
+
+                def glu(x):
+                    x = torch.chunk(x, 2, dim=-1)
+                    return self.config.activation_func(x[0]) * x[1]
+
+                intermediate_parallel = glu(intermediate_parallel)
+            else:
+                intermediate_parallel = self.activation_func(intermediate_parallel)
+
+        # [s, b, h]
+        output, output_bias = self.linear_fc2(intermediate_parallel)
+        # print("### CGCMLP forward: {}\nshape:{}\n".format(output,output.shape))
         return output, output_bias
 
     def sharded_state_dict(

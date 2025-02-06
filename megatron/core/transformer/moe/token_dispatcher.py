@@ -17,6 +17,7 @@ from megatron.core.transformer.moe.moe_utils import (
     permute,
     sort_chunks_by_idxs,
     unpermute,
+    unpermute_cat,
 )
 from megatron.core.transformer.transformer_config import TransformerConfig
 
@@ -305,6 +306,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
             config (TransformerConfig): Configuration for the transformer model.
         """
         super().__init__(config=config)
+        self.router_topk = config.moe_router_topk
         self.hidden_shape = None
         self.num_local_experts = num_local_experts
         self.num_experts = config.num_moe_experts
@@ -374,6 +376,8 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
         """
         num_local_tokens_per_expert = torch.bincount(indices.view(-1), minlength=self.num_experts)
         # num_local_tokens_per_expert: [num_experts]
+        # print("### token_dispatcher moe all2all preprocess num_local_tokens_per_expert size: {}\n".format(num_local_tokens_per_expert.size()))
+
 
         tp_rank = parallel_state.get_tensor_model_parallel_rank()
         if self.drop_and_pad:
@@ -428,6 +432,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
             num_global_tokens_per_local_expert = num_global_tokens_per_expert[
                 :, :, self.local_expert_indices[0] : self.local_expert_indices[-1] + 1
             ].contiguous()
+            # print("### token_dispatcher moe all2all preprocess num_global_tokens_per_local_expert size: {}\n".format(num_global_tokens_per_local_expert.size()))
             # [tp_size, ep_size, num_local_experts] -> [tp_size, ep_size]
             num_global_tokens_per_rank = num_global_tokens_per_local_expert.sum(axis=2)
             # [tp_size, ep_size] -> [ep_size]
@@ -462,7 +467,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
             self.num_global_tokens_per_local_expert_cpu = num_global_tokens_per_local_expert.view(
                 -1, self.num_local_experts
             ).to(torch.device("cpu"), non_blocking=True)
-
+        # print("### token_dispatcher moe all2all preprocess num_tokens_per_local_expert: {}\n".format(num_tokens_per_local_expert))
         return num_tokens_per_local_expert
 
     def token_permutation(
@@ -574,14 +579,25 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
         )
 
         # Unpermutation 1: Unsort input tokens to restore the original order.
-        output = unpermute(
-            permutated_local_input_tokens,
-            self.reversed_local_input_permutation_mapping,
-            probs=self.probs,
-            padded_mode=self.drop_and_pad,
-            restore_shape=self.hiddden_shape_before_permute,
-        )
+        if self.config.moe_output_connection_type == "stack":
+            output = unpermute(
+                permutated_local_input_tokens,
+                self.reversed_local_input_permutation_mapping,
+                probs=self.probs,
+                padded_mode=self.drop_and_pad,
+                restore_shape=self.hiddden_shape_before_permute,
+            )
 
-        # Reshape the output tensor
-        output = output.view(self.hidden_shape)
+            # Reshape the output tensor
+            output = output.view(self.hidden_shape)
+        else:
+            output = unpermute_cat(
+                permutated_local_input_tokens,
+                self.reversed_local_input_permutation_mapping,
+                probs=self.probs,
+                padded_mode=self.drop_and_pad,
+                restore_shape=self.hiddden_shape_before_permute,
+            )
+            # Reshape the output tensor
+            output = output.view(self.hidden_shape[0], self.hidden_shape[1], self.hidden_shape[2]* self.router_topk)
         return output, None

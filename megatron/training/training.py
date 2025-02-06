@@ -654,6 +654,7 @@ def train_step(forward_step_func, data_iterator,
 
     # Forward pass.
     forward_backward_func = get_forward_backward_func()
+    # print("### train_step forward_backward_func: {}\n".format("forward_backward_func"))
     losses_reduced = forward_backward_func(
         forward_step_func=forward_step_func,
         data_iterator=data_iterator,
@@ -727,7 +728,9 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
     args = get_args()
     timers = get_timers()
     writer = get_tensorboard_writer()
+    # print("training_log tensorboard writer: {}".format(writer))
     wandb_writer = get_wandb_writer()
+    # print("training_log wandb_writer: {}".format(wandb_writer))
     one_logger = get_one_logger()
 
     # Advanced, skipped, and Nan iterations.
@@ -758,7 +761,7 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
             got_nan = got_nan or is_nan
     total_loss_dict[nan_iters_key] = total_loss_dict.get(
         nan_iters_key, 0) + int(got_nan)
-
+    # print("### training_log logging start ")
     # Logging.
     timers_to_log = [
         'forward-backward',
@@ -804,6 +807,7 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
                      normalizer=total_iterations)
     if writer and (iteration % args.tensorboard_log_interval == 0):
         if wandb_writer:
+            # print("wandb writer logging samples & steps: {}".format(iteration))
             wandb_writer.log({'samples vs steps': args.consumed_train_samples},
                              iteration)
         writer.add_scalar('learning-rate', learning_rate, iteration)
@@ -883,8 +887,9 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
 
     # modify it to change the condition for moe modification
     moe_loss_scale = 1 / get_num_microbatches()
+    # print("### training_log moe metric **** \n ")
     track_moe_metrics(moe_loss_scale, iteration, writer, wandb_writer, total_loss_dict, args.moe_per_layer_logging)
-
+    # print("### training_log moe metric done **** \n ")
     if iteration % args.log_interval == 0:
         elapsed_time = timers('interval-time').elapsed(barrier=True)
         elapsed_time_per_iteration = elapsed_time / total_iterations
@@ -1170,6 +1175,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
         update_num_microbatches(args.consumed_train_samples, consistency_check=True, verbose=True)
 
         args.curr_iteration = iteration
+        # print("### train_step: {}\n".format(iteration))
         loss_dict, skipped_iter, grad_norm, num_zeros_in_grad = \
             train_step(forward_step_func,
                        train_data_iterator,
@@ -1177,6 +1183,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                        optimizer,
                        opt_param_scheduler,
                        config)
+        # print("### train_step {} done\n".format(iteration))
         iteration += 1
         batch_size = mpu.get_data_parallel_world_size() * \
                      args.micro_batch_size * \
@@ -1192,7 +1199,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
         num_fp_ops = num_floating_point_operations(args, batch_size)
         num_floating_point_operations_so_far += num_fp_ops
         total_flops += num_fp_ops
-
+        # print("### train start to Send heartbeat to FT package and update timeouts ********")
         # Send heartbeat to FT package and update timeouts.
         if args.enable_ft_package:
             ft_client = ft_integration.get_rank_monitor_client(
@@ -1214,12 +1221,14 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
             and iteration % args.train_sync_interval == 0
         ):
             torch.cuda.synchronize()
-
+        # print("### train start to log ********")
         # Logging.
         loss_scale = optimizer.get_loss_scale().item()
         params_norm = None
+        # print("### train start to lcalc_params_l2_norm ********")
         if args.log_params_norm:
             params_norm = calc_params_l2_norm(model)
+        # print("### train start to lcalc_params_l2_norm done ********")
 
         learning_rate = None
         decoupled_learning_rate = None
@@ -1228,13 +1237,14 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                 decoupled_learning_rate = param_group['lr']
             else:
                 learning_rate = param_group['lr']
+        # print("### train start to training_log ********")
         report_memory_flag = training_log(loss_dict, total_loss_dict,
                                           learning_rate,
                                           decoupled_learning_rate,
                                           iteration, loss_scale,
                                           report_memory_flag, skipped_iter,
                                           grad_norm, params_norm, num_zeros_in_grad)
-
+        # print("### train StragglerDetector ********")
         # StragglerDetector
         if iteration % args.log_interval == 0 and args.log_straggler:
             stimer.report(total_flops, args.log_interval)
@@ -1250,13 +1260,13 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
             print_rank_0(f">>> Weight hashes match after {iteration} iterations...")
             if args.use_distributed_optimizer and args.overlap_param_gather:
                 optimizer.enable_pre_hook()
-
+        # print("### train Autoresume ********")
         # Autoresume
         if args.adlr_autoresume and \
            (iteration % args.adlr_autoresume_interval == 0):
             check_adlr_autoresume_termination(iteration, model, optimizer,
                                               opt_param_scheduler)
-
+        # print("### train Evaluation ********")
         # Evaluation
         if args.eval_interval and iteration % args.eval_interval == 0 and \
            args.do_valid:
@@ -1288,7 +1298,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
             if args.enable_ft_package and ft_integration.get_rank_monitor_client() is not None:
                 ft_integration.get_rank_monitor_client(
                     ft_integration.StateMachineActions.EVAL_HEARTBEAT).send_heartbeat()
-
+        # print("### train Checkpointing ********")
         # Checkpointing
         saved_checkpoint = False
         if args.exit_signal_handler:
@@ -1302,7 +1312,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                 print_datetime('exiting program after receiving SIGTERM.')
                 exit = True
                 break
-
+        # print("### train save ********")
         if args.save and args.save_interval and \
            iteration % args.save_interval == 0:
             save_checkpoint_and_time(iteration, model, optimizer,
@@ -1320,7 +1330,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                                      non_persistent_ckpt=True, train_data_iterator=train_data_iterator)
             saved_checkpoint = True
             timers('interval-time', log_level=0).start(barrier=True)
-
+        # print("### train Exiting ********")
         # Exiting based on duration
         if args.exit_duration_in_mins:
             train_time = (time.time() - _TRAIN_START_TIME) / 60.0
@@ -1339,7 +1349,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                 print_datetime('exiting program after {} minutes'.format(train_time))
                 exit = True
                 break
-
+        # print("### train Exiting based on iterations ********")
         # Exiting based on iterations
         if args.exit_interval and iteration % args.exit_interval == 0:
             if args.save and not saved_checkpoint:

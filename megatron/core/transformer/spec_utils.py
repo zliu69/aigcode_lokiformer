@@ -34,6 +34,8 @@ def import_module(module_path: Tuple[str]):
     are no side effects of using this as is
     """
     base_path, name = module_path
+    print("build_module import_module base_path, name: {}, {} ".format(base_path, name))
+
     try:
         module = __import__(base_path, globals(), locals(), [name])
     except ImportError as e:
@@ -56,11 +58,13 @@ def get_module(spec_or_module: Union[ModuleSpec, type], **additional_kwargs):
 
 
 def build_module(spec_or_module: Union[ModuleSpec, type], *args, **kwargs):
+    print("### build_module spec_or_module: {}\n".format(spec_or_module))
     # If the passed `spec_or_module` is
     # a `Function`, then return it as it is
     # NOTE: to support an already initialized module add the following condition
     # `or isinstance(spec_or_module, torch.nn.Module)` to the following if check
     if isinstance(spec_or_module, types.FunctionType):
+        print("### build_module types.FunctionType: {}\n".format(spec_or_module))
         return spec_or_module
 
     # If the passed `spec_or_module` is actually a spec (instance of
@@ -69,15 +73,19 @@ def build_module(spec_or_module: Union[ModuleSpec, type], *args, **kwargs):
     if isinstance(spec_or_module, ModuleSpec) and isinstance(
         spec_or_module.module, types.FunctionType
     ):
+        print("### build_module ModuleSpec & types.FunctionType: {}\n".format(spec_or_module))
         return spec_or_module.module
 
     # Check if a module class is provided as a spec or if the module path
     # itself is a class
     if isinstance(spec_or_module, type):
+        print("### build_module type: {}\n".format(spec_or_module))
         module = spec_or_module
     elif hasattr(spec_or_module, "module") and isinstance(spec_or_module.module, type):
+        print("### build_module has module & module is type: {}\n".format(spec_or_module))
         module = spec_or_module.module
     else:
+        print("build_module import module: {}".format(spec_or_module.module))
         # Otherwise, dynamically import the module from the module path
         module = import_module(spec_or_module.module)
 

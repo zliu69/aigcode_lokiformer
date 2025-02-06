@@ -220,6 +220,57 @@ def unpermute(
     return unpermuted_tokens
 
 
+def unpermute_cat(
+    permuted_tokens: torch.Tensor,
+    sorted_indices: torch.Tensor,
+    probs: torch.Tensor = None,
+    padded_mode: bool = False,
+    restore_shape: torch.Size = None,
+):
+    """Unpermute a tensor of permuted tokens based on sorted indices, and optionally merge the tokens with their corresponding probabilities.
+
+    Args:
+        permuted_tokens (torch.Tensor): The tensor of permuted tokens to be unpermuted.
+        sorted_indices (torch.Tensor): The tensor of sorted indices used to unpermute the tokens.
+        probs (torch.Tensor, optional): The tensor of probabilities corresponding to the permuted tokens. If provided, the unpermuted tokens will be merged with their respective probabilities.
+        padded_mode (bool, optional): If True, indicating the indices are padded to [num_expert, capacity] to denote selected tokens per expert. Defaults to False.
+        restore_shape (torch.Size, optional): The input shape before permutation, only used in padding mode. Defaults to None.
+
+    Returns:
+        torch.Tensor: The unpermuted tokens, optionally merged with probabilities.
+    """
+    if padded_mode:
+        return unpermute_with_padded_tokens(
+            permuted_tokens, sorted_indices, probs, restore_shape=restore_shape
+        )
+
+    assert sorted_indices.numel() == permuted_tokens.size(
+        0
+    ), f"Got {sorted_indices.numel()} != {permuted_tokens.size(0)}."
+    if probs is not None:
+        # Unpermute and merge the tokens with their probabilities
+        num_unpermuted_tokens = probs.numel()
+        topk = probs.size(1)
+    else:
+        # Unpermute the tokens without merge
+        num_unpermuted_tokens = permuted_tokens.size(0)
+        topk = 1
+
+    unpermuted_tokens = torch.zeros(
+        [num_unpermuted_tokens, permuted_tokens.shape[-1]],
+        dtype=permuted_tokens.dtype,
+        device=permuted_tokens.device,
+    )
+    unpermuted_tokens.index_copy_(0, sorted_indices, permuted_tokens)
+    unpermuted_tokens = unpermuted_tokens.reshape(-1, topk, permuted_tokens.size(-1))
+    if probs is not None:
+        unpermuted_tokens = unpermuted_tokens * probs.unsqueeze(-1)
+    # unpermuted_tokens = unpermuted_tokens.sum(dim=1)
+    unpermuted_tokens = unpermuted_tokens.reshape(-1, topk*permuted_tokens.size(-1))
+
+    return unpermuted_tokens
+
+
 def permute_with_padded_tokens(tokens, indices):
     """Permute the tokens based on the indices, only used in padding mode.
        The input indices shape is [num_expert, capacity], it indicates which tokens were selected by each expert separately.
@@ -368,7 +419,137 @@ def topk_softmax_with_capacity(
             )
             tokens_per_expert_before_capacity = topk_mask.sum(dim=0)
         return final_probs, final_indices, tokens_per_expert_before_capacity
+    
+# def topk_softmax_with_shared(
+#     logits: torch.Tensor,
+#     topk: int,
+#     shred_experts_num: int,
+# ):
+#     """Apply capacity and padding to the top-k selection.
+#     Args:
+#         logits (torch.Tensor): Logits tensor.
+#         topk (int): The number of experts to select for each token.
+#         shred_experts_num (int): The number of shared experts to select for each token.
 
+#     Returns:
+#         Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: Probs, indices and tokens_per_expert tensor.
+
+#         (1) If there's no token padding, the shape of probs and indices is [tokens, top_k], indicating the selected experts for each token.
+#         (2) If there's token padding, the shape of probs and indices is [num_expert, capacity], indicating the tokens selected for each expert.
+#     """
+#     assert logits.dim() == 2, f"Expected 2D logits [num_tokens, num_experts], got {logits.dim()}."
+#     # num_tokens = logits.shape[0]
+#     num_experts = logits.shape[1]
+#     experts_logits, shared_logits = torch.tensor_split(logits, (num_experts-shred_experts_num,), dim=1)
+#     # if topk == 1:
+#     #     # Pre softmax
+#     #     scores = torch.softmax(experts_logits, dim=-1, dtype=torch.float32).type_as(experts_logits)
+#     #     probs, top_indices = torch.topk(scores, k=topk, dim=1)
+#     # else:
+#     #     # Post softmax
+        
+#     #         # Requires applying softmax before selecting the top-k when k is 1, since softmax on a [num_tokens, 1] would yield a zero gradient.
+#     #         # raise ValueError("Please use --moe-router-pre-softmax when topk is 1.")
+#     scores, top_indices = torch.topk(experts_logits, k=topk, dim=1)
+#     probs = torch.softmax(torch.cat((scores, shared_logits), dim=-1), dim=-1, dtype=torch.float32).type_as(experts_logits)
+
+#     # if capacity_factor is None:
+#         # TopK without capacity
+#     tokens_per_expert = torch.bincount(top_indices.view(-1), minlength=num_experts)
+#     return probs, top_indices, tokens_per_expert
+    
+def topk_sigmoid_with_capacity(
+    logits: torch.Tensor,
+    topk: int,
+    capacity_factor: float = None,
+    pad_to_capacity: bool = False,
+    drop_policy: str = "probs",
+    use_pre_softmax: bool = False,
+    keep_order: bool = False,
+):
+    """Apply capacity and padding to the top-k selection.
+    Args:
+        logits (torch.Tensor): Logits tensor.
+        topk (int): The number of experts to select for each token.
+        capacity_factor (int): The capacity factor of each expert. Will drop tokens if the number of tokens exceeds the capacity.
+        pad_to_capacity (bool): Whether to need padding in token drop mode.
+        drop_policy (str): The policy to drop tokens. Can be either "prob" or "position". If "prob", the tokens with the lowest probabilities will be dropped. If "position", tokens at the end of each batch will be dropped.
+
+    Returns:
+        Tuple[torch.Tensor, torch.Tensor, torch.Tensor]: Probs, indices and tokens_per_expert tensor.
+
+        (1) If there's no token padding, the shape of probs and indices is [tokens, top_k], indicating the selected experts for each token.
+        (2) If there's token padding, the shape of probs and indices is [num_expert, capacity], indicating the tokens selected for each expert.
+    """
+    assert logits.dim() == 2, f"Expected 2D logits [num_tokens, num_experts], got {logits.dim()}."
+    num_tokens = logits.shape[0]
+    num_experts = logits.shape[1]
+    # if use_pre_softmax:
+        # Pre sigmoid
+    
+    # if topk != num_experts:
+    #     scores = torch.sigmoid(logits).type_as(logits)
+    #     probs, top_indices = torch.topk(scores, k=topk, dim=1)
+    #     if keep_order:
+    #         _, sort_order = torch.sort(top_indices)
+    #         probs = torch.gather(probs, 1, sort_order)
+    # else:
+    scores = torch.sigmoid(logits).type_as(logits)
+    probs, top_indices = torch.topk(scores, k=topk, dim=1)
+    # print("### topk_sigmoid_with_capacity probs:{}\n".format(probs.size()))
+    # top_indices = torch.arange(0, num_experts, 1, device=probs.device, dtype=torch.int64).expand(num_tokens, num_experts).contiguous()
+        # print("### topk_sigmoid_with_capacity top_indices:{}\n".format(top_indices.size()))
+    # else:
+    #     # Post softmax
+    #     if topk == 1:
+    #         # Requires applying softmax before selecting the top-k when k is 1, since softmax on a [num_tokens, 1] would yield a zero gradient.
+    #         raise ValueError("Please use --moe-router-pre-softmax when topk is 1.")
+    #     scores, top_indices = torch.topk(logits, k=topk, dim=1)
+    #     probs = torch.sigmoid(scores).type_as(logits)
+
+    # if capacity_factor is None:
+        # TopK without capacity
+    tokens_per_expert = torch.bincount(top_indices.view(-1), minlength=num_experts)
+    return probs, top_indices, tokens_per_expert
+    # else:
+    #     # TopK with capacity
+    #     expert_capacity = get_capacity(
+    #         num_tokens=num_tokens * topk, num_experts=num_experts, capacity_factor=capacity_factor
+    #     )
+    #     # TopK selection, Maskout unused experts
+    #     topk_masked_gates = torch.zeros_like(logits).scatter(1, top_indices, probs)
+    #     topk_mask = torch.zeros_like(logits).scatter(1, top_indices, 1)
+
+    #     # Maskout exceeded tokens
+    #     if drop_policy == "probs":
+    #         capacity_probs, capacity_indices = torch.topk(
+    #             topk_masked_gates, k=expert_capacity, dim=0, sorted=False
+    #         )
+    #         capacity_mask = torch.zeros_like(logits).scatter(0, capacity_indices, 1)
+    #     elif drop_policy == "position":
+    #         _, capacity_indices = torch.topk(topk_mask, k=expert_capacity, dim=0, sorted=False)
+    #         capacity_mask = torch.zeros_like(logits).scatter(0, capacity_indices, 1)
+    #         capacity_probs = torch.gather(topk_masked_gates, 0, capacity_indices)
+    #     else:
+    #         raise ValueError(f"Invalid drop_policy: {drop_policy}")
+
+    #     if pad_to_capacity:
+    #         final_probs, final_indices = (
+    #             capacity_probs.T.contiguous(),
+    #             capacity_indices.T.contiguous(),
+    #         )
+    #         tokens_per_expert_before_capacity = topk_mask.sum(dim=0)
+    #     else:
+    #         # Get exceed mask and maskout exceeded probs and indices
+    #         final_mask = torch.logical_and(topk_mask, capacity_mask)
+    #         drop_mask = torch.logical_not(final_mask)
+    #         exceed_mask = torch.gather(drop_mask, 1, top_indices)
+    #         final_probs = probs * torch.logical_not(exceed_mask)
+    #         final_indices = top_indices.clone().masked_fill_(
+    #             exceed_mask, torch.iinfo(torch.long).max
+    #         )
+    #         tokens_per_expert_before_capacity = topk_mask.sum(dim=0)
+    #     return final_probs, final_indices, tokens_per_expert_before_capacity
 
 def save_to_aux_losses_tracker(
     name: str,
@@ -377,6 +558,7 @@ def save_to_aux_losses_tracker(
     num_layers: int,
     reduce_group: torch.distributed.ProcessGroup = None,
     avg_group: torch.distributed.ProcessGroup = None,
+    max_group: torch.distributed.ProcessGroup = None,
 ):
     """Save the auxiliary loss for logging.
     Args:
@@ -398,6 +580,7 @@ def save_to_aux_losses_tracker(
     tracker[name]["values"][layer_number - 1] += loss.detach()  # Aggregate the loss for the layer.
     tracker[name]["reduce_group"] = reduce_group
     tracker[name]["avg_group"] = avg_group
+    tracker[name]["max_group"] = max_group
 
 
 def clear_aux_losses_tracker():
@@ -425,6 +608,10 @@ def reduce_aux_losses_tracker_across_ranks():
             torch.distributed.all_reduce(
                 values, group=tracker[name]['avg_group'], op=torch.distributed.ReduceOp.AVG
             )
+        if tracker[name].get('max_group') is not None:
+            torch.distributed.all_reduce(
+                values, group=tracker[name]['max_group'], op=torch.distributed.ReduceOp.MAX
+            )
 
 
 def track_moe_metrics(
@@ -435,6 +622,7 @@ def track_moe_metrics(
     reduce_aux_losses_tracker_across_ranks()
     tracker = parallel_state.get_moe_layer_wise_logging_tracker()
     if writer is not None:
+        # print("track_moe_metrics tracker: {}\n".format(tracker))
         aux_losses = {k: v['values'].float() * loss_scale for k, v in tracker.items()}
         for name, loss_list in aux_losses.items():
             if total_loss_dict is not None:

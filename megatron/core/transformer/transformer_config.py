@@ -227,6 +227,44 @@ class TransformerConfig(ModelParallelConfig):
     balancing loss used in GShard and SwitchTransformer, "sinkhorn" corresponds to the balancing
     algorithm used in S-BASE, and "none" implies no load balancing."""
 
+    cgc_router_load_balancing_type: str = "aux_loss"
+    """Determines the load balancing strategy for the router. "aux_loss" corresponds to the load
+    balancing loss used in GShard and SwitchTransformer, "sinkhorn" corresponds to the balancing
+    algorithm used in S-BASE, and "none" implies no load balancing."""
+
+    moe_router_gating_score_type: str = "softmax"
+    """Determines the moe gating score method for the router. Support 'softmax' and 'sigmoid' """
+
+    cgc_router_gating_score_type: str = "softmax"
+    """Determines the moe gating score method for the router. Support 'softmax' and 'sigmoid' """
+
+    moe_output_connection_type: str = "stack"
+    """Determines the moe output connection method. Support 'stack' and 'cat' """
+
+    cgc_experts_groups: int = None
+    """Number of experts groups to use for CGC layer. Set to None for no CGC."""
+
+    cgc_router_topk: int = 1
+    """Number of experts groups to route to for each token."""
+
+    shared_experts_num: int = None
+    """Number of shared experts."""
+
+    experts_output_selector: bool = False
+    """Enable experts-output-selector MoE, which means the outputs of experts will be element-wise selected by input."""
+
+    input_conv_freq: int = None
+    """Frequency of 1d convolution to use on input."""
+
+    input_conv_init: float = None
+    """1d convolution init param."""
+
+    use_conv_bias: bool = False
+    """Enable convolution bias."""
+
+    conv_attention_kernel_size: int = 2
+    """Number of convolution step."""
+
     moe_router_topk: int = 2
     """Number of experts to route to for each token."""
 

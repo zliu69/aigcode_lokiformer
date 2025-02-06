@@ -77,7 +77,8 @@ def set_global_variables(args, build_tokenizer=True):
     """Set args, tokenizer, tensorboard-writer, adlr-autoresume, and timers."""
 
     assert args is not None
-    print("############## set_global_variables ##############")
+    if args.rank == 0:
+        print("############## set_global_variables ##############")
 
     _ensure_var_is_not_initialized(_GLOBAL_ARGS, 'args')
     set_args(args)
@@ -93,7 +94,11 @@ def set_global_variables(args, build_tokenizer=True):
     if build_tokenizer:
         _ = _build_tokenizer(args)
     _set_tensorboard_writer(args)
+    if args.rank == 0:
+        print("get_tensorboard_writer : {}".format(get_tensorboard_writer()))
     _set_wandb_writer(args)
+    if args.rank == 0:
+        print("get_wandb_writer : {}".format(get_wandb_writer()))
     _set_one_logger(args)
     _set_adlr_autoresume(args)
     _set_timers(args)
@@ -122,7 +127,8 @@ def rebuild_tokenizer(args):
 
 
 def _set_tensorboard_writer(args):
-    print("##################### args in _set_tensorboard_writer ##############", args)
+    if args.rank == 0:
+        print("##################### args in _set_tensorboard_writer ##############", args)
     """Set tensorboard writer."""
     global _GLOBAL_TENSORBOARD_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_TENSORBOARD_WRITER,
@@ -143,7 +149,8 @@ def _set_tensorboard_writer(args):
 
 
 def _set_wandb_writer(args):
-    print("##################### args in _set_wandb_writer ##############", args)
+    if args.rank == 0:
+        print("##################### args in _set_wandb_writer ##############", args)
     global _GLOBAL_WANDB_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_WANDB_WRITER,
                                    'wandb writer')
@@ -161,6 +168,8 @@ def _set_wandb_writer(args):
             'dir': save_dir,
             'name': args.wandb_exp_name,
             'project': args.wandb_project,
+            'entity': args.wandb_entity,
+            'group': args.wandb_group,
             'config': vars(args)}
         os.makedirs(wandb_kwargs['dir'], exist_ok=True)
         wandb.init(**wandb_kwargs)

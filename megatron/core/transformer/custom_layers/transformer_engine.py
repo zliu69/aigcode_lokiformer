@@ -266,6 +266,7 @@ class TELayerNormColumnParallelLinear(te.pytorch.LayerNormLinear):
                     ), "Buffer name should be set to configure communication overlap settings"
                     extra_kwargs["ub_name"] = tp_comm_buffer_name
 
+        print("### TELayerNormColumnParallelLinear init extra kwargs: {}\n".format(extra_kwargs))
         super().__init__(
             in_features=input_size,
             out_features=output_size,

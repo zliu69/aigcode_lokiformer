@@ -121,8 +121,11 @@ class TransformerBlock(MegatronModule):
         post_process: bool = True,
     ):
         super().__init__(config=config)
-
+        print("### TransformerBlock init spec: {}\n".format(spec))
+        print("### TransformerBlock init config: {}\n".format(config))
         self.submodules = _get_block_submodules(config, spec)
+        print("### TransformerBlock init submodules: {}\n".format(self.submodules))
+
         self.post_layer_norm = post_layer_norm
         self.pre_process = pre_process
         self.post_process = post_process
@@ -403,6 +406,7 @@ class TransformerBlock(MegatronModule):
                             hidden_states = self.cuda_graphs[l_no][self.current_microbatch](
                                 hidden_states, is_first_microbatch=(self.current_microbatch == 0)
                             )
+                    # print("### TransformerBlock l_no: {}\n layer_output: {}\n shape: {}\n".format(l_no, hidden_states, hidden_states.shape))
 
                     if (
                         torch.is_grad_enabled()

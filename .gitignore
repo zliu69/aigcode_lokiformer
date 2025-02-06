@@ -9,3 +9,20 @@ logs
 .vscode
 local/
 .gitmodules
+
+# 忽略所有的 log 文件
+*log*
+examples/mamba_moe/nohup_logs/
+
+# 忽略当前目录下的所有 cache 文件
+examples/mamba_moe/data-cache/
+examples/mamba_moe/triton-cache/
+# 忽略 tensorboard wandb 目录下的所有文件
+examples/mamba_moe/wandb/
+examples/mamba_moe/tensorboard/
+
+# 忽略 ckpt 文件
+examples/mamba_moe/checkpoints/
+
+# 忽略所有 .doc 文件，但排除 doc/folder/notes.doc
+# !doc/folder/notes.doc

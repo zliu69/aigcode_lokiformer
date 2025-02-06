@@ -32,8 +32,44 @@ from megatron.core.models.gpt.gpt_layer_specs import (
     get_gpt_layer_with_transformer_engine_spec,
 )
 
+### check batch tokens import
+# from transformers import AutoTokenizer
+# GPTtokenizer = AutoTokenizer.from_pretrained("/sharedata/sy/model/map_neo_7b", trust_remote_code=True)
+
 
 stimer = StragglerDetector()
+
+# test print params
+def count_parameters_in_layer(model, layer_name):
+    num_params = 0
+    for name, param in model.named_parameters():
+        if layer_name in name:
+            num_params += param.numel()
+            # print_rank_0(f" - {name}: {param.numel()}")
+    return num_params
+
+def print_total_parameters(model):
+    """打印模型的总参数量"""
+    print_rank_0("############## test model parameters count #####")
+    total_params = 0
+    for p in model.parameters():
+        if p.requires_grad:
+            # print_rank_0(f"p: {p}")
+            total_params += p.numel()
+    # total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print_rank_0(f"Total parameters v2 test: {total_params:,d}")
+
+def print_total_parameters_all(model):
+    """打印模型的总参数量"""
+    total_params = sum(p.numel() for p in model.parameters())
+    print_rank_0(f"Total parameters v3 test: {total_params:,d}")
+
+def print_total_parameters_another(model):
+    """打印模型的总参数量"""
+    params = (np for np in model.named_parameters())
+    params = sum(p.numel() for _, p in params)
+    print_rank_0(f"Total parameters v4 test: {params:,d}")
+    
 
 def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megatron.legacy.model.GPTModel]:
     """Builds the model.
@@ -89,6 +125,19 @@ def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megat
             rotary_percent=args.rotary_percent,
             rotary_base=args.rotary_base
         )
+    total_params = 0
+    print_rank_0(f" == model arch: {model}")
+    print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
+    for l in range(model.decoder.num_layers_per_pipeline_rank):
+        layer_params = count_parameters_in_layer(model, f'decoder.layers.{l}.')
+        total_params += layer_params
+        print_rank_0(f" == params layer {l}: {layer_params}")
+    # convert to billion
+    total_params_in_billions = total_params / 1000000000
+    print_rank_0(f" == Total decoder parameters: {total_params_in_billions:.4f}B") # 0.38b
+    print_total_parameters(model)
+    print_total_parameters_all(model)
+    print_total_parameters_another(model)
 
     return model
 
@@ -102,7 +151,9 @@ def get_batch(data_iterator):
 
     # get batches based on the TP rank you are on
     batch = get_batch_on_this_tp_rank(data_iterator)
-
+    # print("### batch token check tokens: {}\n*****************************\nlabels: {}\n".format(GPTtokenizer.batch_decode(batch["tokens"]), GPTtokenizer.batch_decode(batch["labels"])))
+    # GPTtokenizer.batch_decode(batch["tokens"])
+    # GPTtokenizer.batch_decode(batch["tokens"])
     # slice batch along sequence dimension for context parallelism
     batch = get_batch_on_this_cp_rank(batch)
 
@@ -173,7 +224,7 @@ def forward_step(data_iterator, model: GPTModel):
     with stimer:
         output_tensor = model(tokens, position_ids, attention_mask,
                               labels=labels)
-
+    # print("### forward_step output_tensor: {}\n".format(output_tensor))
     return output_tensor, partial(loss_func, loss_mask)
 
 
@@ -185,7 +236,7 @@ def is_dataset_built_on_rank():
 
 def core_gpt_dataset_config_from_args(args):
     tokenizer = get_tokenizer()
-
+    # print("### core_gpt_dataset_config_from_args tokenizer:{}\n".format(tokenizer))
     return GPTDatasetConfig(
         random_seed=args.seed,
         sequence_length=args.seq_length,

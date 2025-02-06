@@ -66,17 +66,26 @@ def calc_params_l2_norm(model):
         model = [model]
     # Remove duplicate params.
     params_data = []
+    # print("### calc_params_l2_norm model: {}\n".format(model))
     for model_ in model:
         for param in model_.parameters():
             is_not_tp_duplicate = param_is_not_tensor_parallel_duplicate(param)
+            # print("### calc_params_l2_norm is_not_tp_duplicate: {}\n".format(is_not_tp_duplicate))
             if mpu.get_expert_model_parallel_rank() > 0:
+                # print("### get_expert_model_parallel_rank > 0 param: {}\n".format(param))
                 if not getattr(param, 'allreduce', True) and is_not_tp_duplicate:
-                    assert param_is_not_shared(param)
+                    # print("### get_expert_model_parallel_rank > 0 param_is_not_shared: {}\n".format(param))
+                    assert param_is_not_shared(param), "calc_params_l2_norm param_is_not_shared {}".format(param)
                     params_data.append(param.data.float() if args.bf16 else param.data)
+                    # print("### get_expert_model_parallel_rank > 0 params_data.append {} done *******\n".format(param))
             else:
+                # print("### get_expert_model_parallel_rank == 0 param: {}\n".format(param))
                 is_not_shared = param_is_not_shared(param)
+                # print("### get_expert_model_parallel_rank == 0 is_not_shared: {}\n".format(is_not_shared))
                 if is_not_shared and is_not_tp_duplicate:
+                    # print("### get_expert_model_parallel_rank == 0 is_not_shared and is_not_tp_duplicate: {}\n".format(param))
                     params_data.append(param.data.float() if args.bf16 else param.data)
+                    # print("### get_expert_model_parallel_rank == 0 params_data.append {} done *******\n".format(param))
 
     # Calculate norm
     dummy_overflow_buf = torch.tensor([0], dtype=torch.int, device='cuda')
@@ -383,6 +392,7 @@ def get_batch_on_this_tp_rank(data_iterator):
            'position_ids': position_ids
        }
 
+    # print("### get_batch_on_this_tp_rank: {}\n".format(batch))
     return batch
 
 

@@ -62,7 +62,7 @@ def get_blend_from_list(
     print_rank_0(f"############# blend: {blend}")
     if blend is None:
         return None
-
+    print("### utils get_blend_from_list blend: {}\nlen: {}\n".format(blend, len(blend)))
     if len(blend) % 2 == 1:
         weight_per_dataset = None
         raw_prefix_per_dataset = blend
@@ -86,5 +86,5 @@ def get_blend_from_list(
             raw_prefix_per_dataset = blend
 
     prefix_per_dataset = [rppd.strip() for rppd in raw_prefix_per_dataset]
-
+    print("### utils get_blend_from_list prefix_per_dataset: {}\weight_per_dataset: {}\n".format(prefix_per_dataset, weight_per_dataset))
     return prefix_per_dataset, weight_per_dataset

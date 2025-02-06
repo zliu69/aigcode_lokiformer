@@ -243,6 +243,7 @@ class _IndexReader(object):
 
             code = struct.unpack("<B", stream.read(1))[0]
             self.dtype = DType.dtype_from_code(code)
+            # print("### _IndexReader self.dtype: {}\n".format(self.dtype))
             self.dtype_size = DType.size(self.dtype)
 
             self.sequence_count = struct.unpack("<Q", stream.read(8))[0]
@@ -558,6 +559,7 @@ class IndexedDataset(torch.utils.data.Dataset):
         """
         idx_path = get_idx_path(path_prefix)
         bin_path = get_bin_path(path_prefix)
+        # print("### IndexedDataset initialize idx_path: {}\nbin_path: {}\n".format(idx_path, bin_path))
         if s3_config is None:
             assert os.path.exists(idx_path) and os.path.exists(
                 bin_path
@@ -625,6 +627,7 @@ class IndexedDataset(torch.utils.data.Dataset):
         Returns:
             Union[numpy.ndarray, Tuple[numpy.ndarray, numpy.ndarray]]: The sequence tokens and modes at the index or index slice
         """
+        # print("### IndexedDataset __getitem__ idx: {}\ntype: {}\n".format(idx, type(idx)))
         if isinstance(idx, (int, numpy.integer)):
             sequence_pointer, sequence_length, sequence_mode = self.index[idx]
             sequence = self.bin_reader.read(
@@ -666,6 +669,7 @@ class IndexedDataset(torch.utils.data.Dataset):
         Returns:
             Union[numpy.ndarray, Tuple[numpy.ndarray, numpy.ndarray]]: The sequence tokens and modes at the index
         """
+        # print("### IndexedDataset get idx: {}\ntype: {}\n".format(idx, type(idx)))
         sequence_pointer, sequence_length, sequence_mode = self.index[idx]
         if length is None:
             length = sequence_length - offset

@@ -175,13 +175,14 @@ def validate_args(args, defaults={}):
     encoder_model_size = args.encoder_tensor_model_parallel_size * args.encoder_pipeline_model_parallel_size * args.context_parallel_size
     decoder_model_size = args.tensor_model_parallel_size * args.pipeline_model_parallel_size * args.context_parallel_size
     total_model_size = encoder_model_size + decoder_model_size
-    print("################### parallel training setting ##############")
-    print("args.encoder_tensor_model_parallel_size", args.encoder_tensor_model_parallel_size)
-    print("args.encoder_pipeline_model_parallel_size", args.encoder_pipeline_model_parallel_size)
-    print("args.context_parallel_size", args.context_parallel_size)
-    print("args.tensor_model_parallel_size", args.tensor_model_parallel_size)
-    print("args.pipeline_model_parallel_size", args.pipeline_model_parallel_size)
-    print("total_model_size", total_model_size)
+    if args.rank == 0:
+        print("################### parallel training setting ##############")
+        print("args.encoder_tensor_model_parallel_size", args.encoder_tensor_model_parallel_size)
+        print("args.encoder_pipeline_model_parallel_size", args.encoder_pipeline_model_parallel_size)
+        print("args.context_parallel_size", args.context_parallel_size)
+        print("args.tensor_model_parallel_size", args.tensor_model_parallel_size)
+        print("args.pipeline_model_parallel_size", args.pipeline_model_parallel_size)
+        print("total_model_size", total_model_size)
 
     # Total model size.
     assert args.world_size % total_model_size == 0, (
@@ -990,6 +991,10 @@ def _add_logging_args(parser):
                        help='Enable world size logging to tensorboard.')
     group.add_argument('--wandb-project', type=str, default='',
                        help='The wandb project name. Ignore wandb by default.')
+    group.add_argument('--wandb-entity', type=str, default='',
+                       help='The wandb experiment entity.')
+    group.add_argument('--wandb-group', type=str, default='',
+                       help='The wandb experiment group.')
     group.add_argument('--wandb-exp-name', type=str, default='',
                        help='The wandb experiment name.')
     group.add_argument('--wandb-save-dir', type=str, default='',
@@ -1834,10 +1839,42 @@ def _add_moe_args(parser):
                        help='Degree of expert model parallelism.')
     group.add_argument('--num-experts', type=int, default=None,
                        help='Number of Experts in MoE (None means no MoE)')
+    group.add_argument('--shared-experts-num', type=int, default=None,
+                       help='Number of Shared Experts in MoE')
+    group.add_argument('--experts-output-selector', action='store_true',
+                       help='Enable experts-output-selector MoE, which means the outputs of experts will be element-wise selected by input.')
+    group.add_argument('--input-conv-freq', type=int, default=None,
+                       help='Frequency of 1d convolution to use on input.')
+    group.add_argument('--input-conv-init', type=float, default=None,
+                       help='1d convolution init param.')
+    group.add_argument('--use-conv-bias', type=bool, default=False,
+                       help='Enable convolution bias.')
+    group.add_argument('--conv-attention-kernel-size', type=int, default=2,
+                       help='Number of convolution step.')
+    group.add_argument('--cgc-experts-groups', type=int, default=None,
+                       help='Number of Experts Groups in CGC (None means no CGC)')
+    group.add_argument('--cgc-router-topk', type=int, default=1,
+                       help='Number of experts groups to route to for each token. The default is 1.')
     group.add_argument('--moe-router-load-balancing-type', type=str,
                        choices=['aux_loss', 'sinkhorn', 'none'],
                        default='aux_loss',
                        help='Determines the load balancing strategy for the router. "aux_loss" corresponds to the load balancing loss used in GShard and SwitchTransformer, "sinkhorn" corresponds to the balancing algorithm used in S-BASE, and "none" implies no load balancing. The default is "aux_loss".')
+    group.add_argument('--cgc-router-load-balancing-type', type=str,
+                       choices=['aux_loss', 'sinkhorn', 'none'],
+                       default='aux_loss',
+                       help='Determines the load balancing strategy for the router. "aux_loss" corresponds to the load balancing loss used in GShard and SwitchTransformer, "sinkhorn" corresponds to the balancing algorithm used in S-BASE, and "none" implies no load balancing. The default is "aux_loss".')
+    group.add_argument('--moe-router-gating-score-type', type=str,
+                       choices=['softmax', 'sigmoid'],
+                       default='softmax',
+                       help='Determines the moe gating score method for the router. Support "softmax" and "sigmoid"')
+    group.add_argument('--cgc-router-gating-score-type', type=str,
+                       choices=['softmax', 'sigmoid'],
+                       default='softmax',
+                       help='Determines the moe gating score method for the router. Support "softmax" and "sigmoid"')
+    group.add_argument('--moe-output-connection-type', type=str,
+                       choices=['stack', 'cat'],
+                       default='stack',
+                       help='Determines the moe output connection method. Support "stack" and "cat"')
     group.add_argument('--moe-router-topk', type=int, default=2,
                        help='Number of experts to route to for each token. The default is 2.')
     group.add_argument('--moe-router-pre-softmax', action='store_true',

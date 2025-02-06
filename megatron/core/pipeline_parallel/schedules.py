@@ -460,6 +460,7 @@ def forward_backward_no_pipelining(
                 current_microbatch=i,
             )
             total_num_tokens += num_tokens.item()
+            # print("### forward_backward_no_pipelining num_microbatches: {}\noutput_tensor: {}\nshape: {}\n".format(i, output_tensor,output_tensor.shape))
             if not forward_only:
                 backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, config)
 
@@ -479,11 +480,13 @@ def forward_backward_no_pipelining(
         ),
         current_microbatch=num_microbatches - 1,
     )
+    # print("### forward_backward_no_pipelining num_microbatches: {}\noutput_tensor: {}\nshape: {}\n".format(num_microbatches - 1, output_tensor,output_tensor.shape))
+            
     total_num_tokens += num_tokens.item()
-
+    # print("### total_num_tokens: {}\n".format(total_num_tokens))
     if not forward_only:
         backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, config)
-
+    # print("### backward_step done *********")
     if config.finalize_model_grads_func is not None and not forward_only:
         # Finalize model grads (perform full grad all-reduce / reduce-scatter for
         # data parallelism and layernorm all-reduce for sequence parallelism).
@@ -493,7 +496,7 @@ def forward_backward_no_pipelining(
 
     if config.timers is not None:
         config.timers('forward-backward').stop()
-
+    # print("### forward_backward_no_pipelining forward_data_store: {}\n".format(forward_data_store))
     return forward_data_store
 
 
