@@ -6,7 +6,6 @@ from typing import Union
 
 import torch
 
-
 from megatron.core import parallel_state, tensor_parallel
 from megatron.core.transformer.mlp import MLPSubmodules
 from megatron.core.transformer.module import MegatronModule
@@ -18,18 +17,7 @@ from megatron.core.transformer.moe.token_dispatcher import (
 )
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
-from megatron.core.transformer.custom_layers.transformer_engine import (
-    TEDotProductAttention,
-    TELayerNormColumnParallelLinear,
-    TERowParallelLinear,
-    TERowParallelGroupedLinear,
-    TEColumnParallelGroupedLinear,
 
-)
-from megatron.core.transformer.spec_utils import build_module
-from megatron.core.transformer.spec_utils import ModuleSpec
-from megatron.core.transformer.custom_layers import transformer_engine
-# from megatron.training import print_rank_0
 
 @dataclass
 class MoESubmodules:
@@ -50,7 +38,6 @@ class BaseMoELayer(MegatronModule, ABC):
         super(BaseMoELayer, self).__init__(config)
         self.config = config
         self.expert_parallel_size = parallel_state.get_expert_model_parallel_world_size()
-        print("############# self.expert_parallel_size", self.expert_parallel_size) # 1
         assert self.expert_parallel_size > 0, "Expected non-negative expert parallel size"
 
         assert self.config.num_moe_experts % self.expert_parallel_size == 0
@@ -91,34 +78,9 @@ class MoELayer(BaseMoELayer):
     """
 
     def __init__(
-        self, config: TransformerConfig, submodules: MLPSubmodules, layer_number: int = None
+        self, config: TransformerConfig, submodules: MLPSubmodules = None, layer_number: int = None
     ):
-        # print("1. Checking imports:")
-        # print("TEColumnParallelGroupedLinear:", TEColumnParallelGroupedLinear)
-        # print("TERowParallelGroupedLinear:", TERowParallelGroupedLinear)
-        # if config.moe_grouped_gemm:
-        #     print("2. Creating new MLPSubmodules")
-        #     new_submodules = MLPSubmodules(
-        #         linear_fc1=TEColumnParallelGroupedLinear,
-        #         linear_fc2=TERowParallelGroupedLinear
-        #     )
-            # print("3. New submodules created:")
-            # print(f"Type of linear_fc1: {type(new_submodules.linear_fc1)}")
-            # print(f"Value of linear_fc1: {new_submodules.linear_fc1}")
-            # print(f"Type of linear_fc2: {type(new_submodules.linear_fc2)}")
-            # print(f"Value of linear_fc2: {new_submodules.linear_fc2}")
-            # self.submodules = new_submodules
-            # print("4. After assignment:")
-            # print(f"Type of self.submodules.linear_fc1: {type(self.submodules.linear_fc1)}")
-            # print(f"Value of self.submodules.linear_fc1: {self.submodules.linear_fc1}")
-        # else:
-        #     self.submodules = submodules
-
-        # print("4. Final submodules:")
-        # print("   linear_fc1:", self.submodules.linear_fc1)
-        # print("   linear_fc2:", self.submodules.linear_fc2)
         self.submodules = submodules
-        
         super(MoELayer, self).__init__(config=config, layer_number=layer_number)
         self.moe_layer_recompute = config.moe_layer_recompute
 
@@ -126,7 +88,6 @@ class MoELayer(BaseMoELayer):
         self.router = TopKRouter(config=self.config)
 
         # Initialize token dispatcher
->>>>>>> 21f8cbb7ff969f13dbae12938526d7db316f1285
         if config.moe_token_dispatcher_type == "allgather":
             self.token_dispatcher = MoEAllGatherTokenDispatcher(
                 self.num_local_experts, self.local_expert_indices, config=self.config
@@ -167,18 +128,6 @@ class MoELayer(BaseMoELayer):
         # process MoE
         def custom_forward(hidden_states):
             probs, routing_map = self.router(hidden_states)
-            # TODO add experts routing here
-            # Count expert activations
-            # expert_counts = torch.zeros(self.config.num_moe_experts, dtype=torch.long, device=indices.device)
-            # for b in range(batch_size):
-            #     for k in range(num_selected):
-            #         expert_counts[indices[b, k]] += 1
-                    
-            # # Log the results
-            # active_experts = (expert_counts > 0).sum().item()
-            # total_experts = self.config.num_moe_experts
-            # print_rank_0(f"Layer {self.layer_number}: {active_experts}/{total_experts} experts activated")
-            # print_rank_0(f"Expert activation counts: {expert_counts.tolist()}")
             (dispatched_input, tokens_per_expert) = self.token_dispatcher.token_permutation(
                 hidden_states, probs, routing_map
             )

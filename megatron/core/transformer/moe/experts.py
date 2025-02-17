@@ -97,9 +97,6 @@ class GroupedMLP(MegatronModule):
         super().__init__(config=config)
         self.config: TransformerConfig = config
         self.num_local_experts = num_local_experts
-        # print(f"Initializing GroupedMLP with num_experts={self.num_local_experts}, "
-        #       f"hidden_size={config.hidden_size}, "
-        #       f"ffn_hidden_size={config.ffn_hidden_size}")
         gg.assert_grouped_gemm_is_available()
         assert (
             config.add_bias_linear == False
@@ -608,14 +605,6 @@ class TEGroupedMLP(MegatronModule):
         ffn_hidden_size = self.config.moe_ffn_hidden_size
         if self.config.gated_linear_unit:
             ffn_hidden_size *= 2
-        print("########### TEGroupedMLP  submodules", submodules)
-        # tmp hard code
-        # submodules.linear_fc1 = TEColumnParallelGroupedLinear
-        # submodules.linear_fc2 = TERowParallelGroupedLinear
-
-        # print("########### TEGroupedMLP  submodules after", submodules)
-        # print("########### TEGroupedMLP  submodules of linear_fc1 after", submodules.linear_fc1)
-        # print("########### TEGroupedMLP  submodules after of linear_fc2 ", submodules.linear_fc2)
 
         self.linear_fc1 = build_module(
             submodules.linear_fc1,
@@ -629,18 +618,6 @@ class TEGroupedMLP(MegatronModule):
             is_expert=True,
             tp_comm_buffer_name='fc1',
         )
-        # self.linear_fc1 = submodules.linear_fc1(
-        #     submodules.linear_fc1,
-        #     self.num_local_experts,
-        #     self.input_size,
-        #     ffn_hidden_size,
-        #     config=self.config,
-        #     init_method=self.config.init_method,
-        #     bias=self.config.add_bias_linear,
-        #     skip_bias_add=True,
-        #     is_expert=True,
-        #     tp_comm_buffer_name='fc1',
-        # )
 
         self.activation_func = self.config.activation_func
 
@@ -656,18 +633,6 @@ class TEGroupedMLP(MegatronModule):
             is_expert=True,
             tp_comm_buffer_name='fc2',
         )
-        # self.linear_fc2 = submodules.linear_fc2(
-        #     submodules.linear_fc2,
-        #     self.num_local_experts,
-        #     self.config.ffn_hidden_size,
-        #     self.config.hidden_size,
-        #     config=self.config,
-        #     init_method=self.config.output_layer_init_method,
-        #     bias=self.config.add_bias_linear,
-        #     skip_bias_add=True,
-        #     is_expert=True,
-        #     tp_comm_buffer_name='fc2',
-        # )
 
         if self.config.fp8:
             assert HAVE_TE, "FP8 requires TE."
