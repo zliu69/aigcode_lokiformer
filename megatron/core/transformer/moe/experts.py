@@ -33,15 +33,10 @@ from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.moe import grouped_gemm_util as gg
 from megatron.core.transformer.spec_utils import build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
-from megatron.core.transformer.utils import make_sharded_object_for_checkpoint
-from megatron.core.transformer.custom_layers.transformer_engine import (
-    # TEDotProductAttention,
-    # TELayerNormColumnParallelLinear,
-    # TERowParallelLinear,
-    TERowParallelGroupedLinear,
-    TEColumnParallelGroupedLinear,
+from megatron.core.transformer.utils import (
+    make_sharded_object_for_checkpoint,
+    sharded_state_dict_default,
 )
-# from megatron.training import print_rank_0
 
 try:
 
@@ -128,14 +123,14 @@ class GroupedMLP(MegatronModule):
         tp_size = parallel_state.get_expert_tensor_parallel_world_size()
         tp_rank = parallel_state.get_expert_tensor_parallel_rank()
 
-        fc1_output_size = self.config.ffn_hidden_size * self.num_local_experts
+        fc1_output_size = self.config.moe_ffn_hidden_size * self.num_local_experts
         if config.gated_linear_unit:
             # Project to 4h. If using swiglu double the output width,
             # see https://arxiv.org/pdf/2002.05202.pdf
             fc1_output_size *= 2
         fc1_output_size_per_partition = divide(fc1_output_size, tp_size)
 
-        fc2_input_size = self.config.ffn_hidden_size * self.num_local_experts
+        fc2_input_size = self.config.moe_ffn_hidden_size * self.num_local_experts
         fc2_input_size_per_partition = divide(fc2_input_size, tp_size)
 
         # Note: The current kernel implementations of grouped_gemm
@@ -380,6 +375,7 @@ class GroupedMLP(MegatronModule):
                         v_tensors = []
                         w_lens = []
                         v_lens = []
+                        expert_global_idx = local_expert_indices_offset + local_expert_idx
                         for input_dim_idx in range(self.config.hidden_size):
                             for glu_idx in range(2):
                                 local_idx = (
@@ -410,9 +406,6 @@ class GroupedMLP(MegatronModule):
                                         == local_flattened_range.stop - local_flattened_range.start
                                     )
                                     start_pos += len(local_tensor)
-                                    expert_global_idx = (
-                                        local_expert_indices_offset + local_expert_idx
-                                    )
                                     if glu_idx == 0:
                                         w_tensors.append(local_tensor)
                                         w_lens.append(len(local_tensor))
@@ -612,7 +605,7 @@ class TEGroupedMLP(MegatronModule):
         self.input_size = self.config.hidden_size
 
         # Double the output width with gated linear unit, see https://arxiv.org/pdf/2002.05202.pdf
-        ffn_hidden_size = self.config.ffn_hidden_size
+        ffn_hidden_size = self.config.moe_ffn_hidden_size
         if self.config.gated_linear_unit:
             ffn_hidden_size *= 2
         print("########### TEGroupedMLP  submodules", submodules)
@@ -654,7 +647,7 @@ class TEGroupedMLP(MegatronModule):
         self.linear_fc2 = build_module(
             submodules.linear_fc2,
             self.num_local_experts,
-            self.config.ffn_hidden_size,
+            self.config.moe_ffn_hidden_size,
             self.config.hidden_size,
             config=self.config,
             init_method=self.config.output_layer_init_method,
@@ -762,7 +755,7 @@ class TEGroupedMLP(MegatronModule):
         """
         sharded_state_dict = {}
         for name, module in self._modules.items():
-            sub_sd = module.sharded_state_dict(f'{name}.', sharded_offsets, metadata)
+            sub_sd = sharded_state_dict_default(module, f'{name}.', sharded_offsets, metadata)
             if name == 'linear_fc1' and self.config.gated_linear_unit:
                 num_global_experts = (
                     parallel_state.get_expert_model_parallel_world_size() * self.num_local_experts
@@ -796,6 +789,11 @@ class SequentialMLP(MegatronModule):
         self.add_bias = config.add_bias_linear
         self.num_local_experts = num_local_experts
         self.local_experts = torch.nn.ModuleList()
+
+        assert (
+            self.config.moe_ffn_hidden_size == self.config.ffn_hidden_size
+        ), "Please use GroupedMLP or TEGroupedMLP when moe_ffn_hidden_size is \
+                different from ffn_hidden_size"
         for _ in range(self.num_local_experts):
             expert = MLP(self.config, submodules, is_expert=True)
             self.local_experts.append(expert)

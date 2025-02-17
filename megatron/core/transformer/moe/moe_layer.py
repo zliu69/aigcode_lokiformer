@@ -10,15 +10,13 @@ import torch
 from megatron.core import parallel_state, tensor_parallel
 from megatron.core.transformer.mlp import MLPSubmodules
 from megatron.core.transformer.module import MegatronModule
-from megatron.core.transformer.moe.experts import GroupedMLP, SequentialMLP, TEGroupedMLP
 from megatron.core.transformer.moe.legacy_a2a_token_dispatcher import MoEAlltoAllSEQTokenDispatcher
 from megatron.core.transformer.moe.router import TopKRouter
-from megatron.core.transformer.moe.shared_experts import SharedExpertMLP
 from megatron.core.transformer.moe.token_dispatcher import (
     MoEAllGatherTokenDispatcher,
     MoEAlltoAllTokenDispatcher,
 )
-from megatron.core.transformer.spec_utils import ModuleSpec
+from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.transformer.custom_layers.transformer_engine import (
     TEDotProductAttention,
@@ -127,35 +125,6 @@ class MoELayer(BaseMoELayer):
         # Initialize router
         self.router = TopKRouter(config=self.config)
 
-        # Initialize experts
-        if self.config.moe_grouped_gemm:
-<<<<<<< HEAD
-            if isinstance(self.submodules, MLPSubmodules):
-                
-                # print("AAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-                print("##################### self.submodules", self.submodules)
-                # print("@@@@@@@@@@@@@@@@@@@@@@@ submodules", submodules)
-                self.experts = TEGroupedMLP(self.num_local_experts, self.config, self.submodules)
-=======
-            if isinstance(self.submodules.experts, MLPSubmodules):
-                self.experts = TEGroupedMLP(
-                    self.num_local_experts, self.config, self.submodules.experts
-                )
->>>>>>> 21f8cbb7ff969f13dbae12938526d7db316f1285
-            else:
-                # print("BBBBBBBBBBBBBBBBBBBBB")
-                self.experts = GroupedMLP(self.num_local_experts, self.config)
-        else:
-<<<<<<< HEAD
-            assert isinstance(self.submodules, MLPSubmodules)
-            self.experts = SequentialMLP(self.num_local_experts, self.config, self.submodules)
-        # print("############# self.experts", self.experts)
-=======
-            assert isinstance(self.submodules.experts, MLPSubmodules)
-            self.experts = SequentialMLP(
-                self.num_local_experts, self.config, self.submodules.experts
-            )
-
         # Initialize token dispatcher
 >>>>>>> 21f8cbb7ff969f13dbae12938526d7db316f1285
         if config.moe_token_dispatcher_type == "allgather":
@@ -175,9 +144,12 @@ class MoELayer(BaseMoELayer):
                 f"Unsupported token dispatcher type: {config.moe_token_dispatcher_type}"
             )
 
+        # Initialize experts
+        self.experts = build_module(self.submodules.experts, self.num_local_experts, self.config)
+
         # Initialize shared experts
         if self.use_shared_expert:
-            self.shared_experts = SharedExpertMLP(self.config, self.submodules.shared_experts)
+            self.shared_experts = build_module(self.submodules.shared_experts, config=self.config)
             if self.shared_expert_overlap:
                 self.token_dispatcher.set_shared_experts(self.shared_experts)
 

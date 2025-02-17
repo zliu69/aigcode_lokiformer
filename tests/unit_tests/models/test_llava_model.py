@@ -1,4 +1,5 @@
 # Copyright (c) 2024, NVIDIA CORPORATION. All rights reserved.
+from contextlib import nullcontext
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import torch
 from megatron.core import InferenceParams
 from megatron.core import parallel_state as ps
 from megatron.core.models.gpt.gpt_layer_specs import get_gpt_layer_with_transformer_engine_spec
+from megatron.core.models.multimodal import context_parallel
 from megatron.core.models.multimodal.llava_model import LLaVAModel
 from megatron.core.models.vision.vit_layer_specs import get_vit_layer_with_transformer_engine_spec
 from megatron.core.packed_seq_params import PackedSeqParams
@@ -131,7 +133,6 @@ class TestLLaVAModel:
 
         use_inference_kv_cache = False
         inference_params = None
-        image_token_mask = None
 
         embeddings, labels, loss_mask = self.model._preprocess_data(
             image_embeddings,
@@ -143,7 +144,6 @@ class TestLLaVAModel:
             inference_params,
             image_token_index,
             num_image_tiles,
-            image_token_mask,
         )
 
         img_seq_len = 577
@@ -320,21 +320,27 @@ class TestLLaVAModel:
         # Try with labels and PackedSeqParams. Only micro batch size 1 is supported in this mode.
         packed_seq_params = PackedSeqParams(
             qkv_format="thd",
-            cu_seqlens_q=[0, 512, 1024, 1600],  # Just example values.
-            cu_seqlens_kv=[0, 512, 1024, 1600],
-            max_seqlen_q=[1600],
-            max_seqlen_kv=[1600],
+            cu_seqlens_q=torch.tensor(
+                [0, 512, 1024, 1600], dtype=torch.int32
+            ).cuda(),  # Just example values.
+            cu_seqlens_kv=torch.tensor([0, 512, 1024, 1600], dtype=torch.int32).cuda(),
+            max_seqlen_q=torch.tensor(1600, dtype=torch.int32).cuda(),
+            max_seqlen_kv=torch.tensor(1600, dtype=torch.int32).cuda(),
         )
 
+        # NOTE: Packing is only supported with BF16. Use BF16 here and switch back to default.
+        self.model.to(torch.bfloat16)
         loss, new_loss_mask = self.model.forward(
-            img[:1],
+            img[:1].to(torch.bfloat16),
             input_ids[:1],
             position_ids[:1],
             attention_mask,
             labels[:1],
             loss_mask[:1],
             num_image_tiles=num_image_tiles[:1],
+            packed_seq_params=packed_seq_params,
         )
+        self.model.to(torch.float32)
 
         # 1600 = 577 (img_seq_len) + 1024 (text tokens in the first sample) - 1 (image token).
         assert loss.shape == new_loss_mask.shape == torch.Size((1, 1600))
@@ -390,6 +396,49 @@ class TestLLaVAModel:
                 == layer_kv[1].shape
                 == torch.Size((max_seq_len, 5, self.language_num_attention_heads, 16))
             )
+
+    @pytest.mark.internal
+    def test_forward_fsdp(self):
+        """Test FSDP workaround for text-only data.
+
+        FSDP can hang with text-only data. As a workaround, we run the vision model with a dummy image,
+        but then effectively discard the image embeddings.
+        """
+        self.model.cuda()
+
+        # Dummy image for the FSDP workaround but not image tiles.
+        img = torch.zeros((1, 3, 336, 336)).cuda()
+        num_image_tiles = torch.tensor([], dtype=torch.int).cuda()
+
+        # No image tag in the input ids (text-only sample).
+        image_token_index = self.model.image_token_index
+        input_ids = torch.arange(1024, device="cuda").unsqueeze(0)
+        assert (
+            torch.sum(input_ids == image_token_index) == 0
+        ), "expected no image tag in the input ids"
+
+        position_ids = torch.arange(1024, device="cuda").unsqueeze(0)
+
+        loss_mask = torch.ones((1, 1024), device="cuda")
+
+        attention_mask = None  # Causal.
+
+        labels = torch.arange(1, 1025, device="cuda").unsqueeze(0)
+
+        # Mock the FSDP attribute.
+        self.model.vision_model._is_fsdp_managed_module = True
+        loss, new_loss_mask = self.model.forward(
+            img,
+            input_ids,
+            position_ids,
+            attention_mask,
+            labels,
+            loss_mask,
+            num_image_tiles=num_image_tiles,
+        )
+        self.model.vision_model._is_fsdp_managed_module = False
+
+        assert loss.shape == new_loss_mask.shape == torch.Size((1, 1024))
 
     @pytest.mark.internal
     def test_save_load(self, tmp_path):
@@ -482,19 +531,18 @@ def create_test_args(cp_size, sequence_parallel):
 
 class TestLLaVAModelTokenParallel:
 
-    def init_llava_model(self):
-        self.language_hidden_size = 64
-        self.language_num_attention_heads = 16
+    def _init_llava_model(self, cp_size, tp_size, sequence_parallel):
+        language_hidden_size = 64
+        language_num_attention_heads = 16
 
         language_config = TransformerConfig(
             num_layers=3,
-            hidden_size=self.language_hidden_size,
-            num_attention_heads=self.language_num_attention_heads,
+            hidden_size=language_hidden_size,
+            num_attention_heads=language_num_attention_heads,
             use_cpu_initialization=False,
-            tensor_model_parallel_size=self.tp_size,
-            sequence_parallel=self.sequence_parallel,
-            context_parallel_size=1,  # Init with CP=1 until CI catches up to TEv1.10
-            # context_parallel_size=self.cp_size,
+            tensor_model_parallel_size=tp_size,
+            sequence_parallel=sequence_parallel,
+            context_parallel_size=cp_size,
         )
         # SP and CP are not yet supported for the Vision Backbone
         vision_config = TransformerConfig(
@@ -502,17 +550,17 @@ class TestLLaVAModelTokenParallel:
             hidden_size=16,
             num_attention_heads=8,
             use_cpu_initialization=False,
-            tensor_model_parallel_size=self.tp_size,
+            tensor_model_parallel_size=tp_size,
             sequence_parallel=False,
             context_parallel_size=1,
         )
         vision_projection_config = TransformerConfig(
             num_layers=2,
-            hidden_size=self.language_hidden_size,
-            ffn_hidden_size=1024,
+            hidden_size=language_hidden_size,
+            ffn_hidden_size=128,
             num_attention_heads=8,
             use_cpu_initialization=False,
-            tensor_model_parallel_size=self.tp_size,
+            tensor_model_parallel_size=tp_size,
             sequence_parallel=False,
             context_parallel_size=1,
         )
@@ -538,7 +586,7 @@ class TestLLaVAModelTokenParallel:
         vision_projection_spec = deepcopy(language_layer_spec.submodules.mlp.submodules)
 
         vision_config.vision_model_type = "clip"
-        self.model = LLaVAModel(
+        model = LLaVAModel(
             language_transformer_config=language_config,
             language_transformer_layer_spec=language_layer_spec,
             language_vocab_size=8192,
@@ -553,7 +601,9 @@ class TestLLaVAModelTokenParallel:
             patch_dim=14,
         )
 
-    @pytest.mark.internal  # The model is under active development and its methods may change.
+        return model
+
+    @pytest.mark.internal
     def setup_method(self, method):
         Utils.destroy_model_parallel()
 
@@ -563,31 +613,46 @@ class TestLLaVAModelTokenParallel:
 
     @pytest.mark.internal
     @pytest.mark.parametrize(
-        "cp_size,tp_size,sequence_parallel", [(1, 8, True), (2, 4, False), (2, 4, True)]
+        "cp_size,tp_size,sequence_parallel,padding",
+        [(1, 8, True, True), (2, 4, False, True), (2, 4, True, False), (2, 4, True, True)],
     )
-    def test_process_embedding_token_parallel(self, cp_size, tp_size, sequence_parallel):
-        self.cp_size = cp_size
-        self.tp_size = tp_size
-        self.sequence_parallel = sequence_parallel
+    def test_process_embedding_token_parallel(self, cp_size, tp_size, sequence_parallel, padding):
+        """Test _process_embedding_token_parallel.
+
+        Note: This test requires TE version >= 1.10.0 to run properly.
+        """
         Utils.initialize_model_parallel(
-            tensor_model_parallel_size=self.tp_size, context_parallel_size=self.cp_size
+            tensor_model_parallel_size=tp_size, context_parallel_size=cp_size
         )
         model_parallel_cuda_manual_seed(123)
 
-        self.init_llava_model()
-        self.model.cuda()
-        # Setting CP size for LLM here as model init is done with CP=1 to
-        # avoid TE version check until CI catches up to TEv1.10
-        if self.cp_size > 1:
-            self.model.context_parallel_lm = self.cp_size
+        # TE version must be at least 1.10.0 if using context parallelism. Exit otherwise.
+        ctx = (
+            nullcontext()
+            if (is_te_min_version("1.10.0") or cp_size <= 1)
+            else pytest.raises(AssertionError)
+        )
+        model = None
+        with ctx:
+            model = self._init_llava_model(cp_size, tp_size, sequence_parallel)
 
-        args = create_test_args(self.cp_size, self.sequence_parallel)
+        if model is None:
+            return
+
+        model.cuda()
+
+        args = create_test_args(cp_size, sequence_parallel)
         set_args(args)
 
         batch_size = 2
-        combined_valid_seqlen = 2049
-        combined_padded_seqlen = 2056
-        if self.cp_size > 1:
+        if padding:
+            combined_valid_seqlen = 2049
+            combined_padded_seqlen = 2064
+        else:
+            combined_valid_seqlen = 2048
+            combined_padded_seqlen = 2048
+
+        if cp_size > 1:
             combined_embeddings = torch.ones(
                 [batch_size, combined_padded_seqlen, 4096], device='cuda', dtype=torch.bfloat16
             )  # [B, S, H]
@@ -617,6 +682,20 @@ class TestLLaVAModelTokenParallel:
             device=combined_embeddings.device,
         )
 
+        qkv_format = 'sbhd'  # Default format when not using padding
+        if cp_size > 1 and padding:
+            # Reshape from [B,S] to [1,T]
+            combined_embeddings = (
+                combined_embeddings.contiguous()
+                .view(combined_embeddings.shape[0] * combined_embeddings.shape[1], -1)
+                .unsqueeze(0)
+            )
+            new_labels = new_labels.view(new_labels.shape[0] * new_labels.shape[1]).unsqueeze(0)
+            new_loss_mask = new_loss_mask.view(
+                new_loss_mask.shape[0] * new_loss_mask.shape[1]
+            ).unsqueeze(0)
+            qkv_format = 'thd'
+
         packed_seq_params = PackedSeqParams(
             cu_seqlens_q=cu_seqlens,
             cu_seqlens_kv=cu_seqlens,
@@ -624,41 +703,43 @@ class TestLLaVAModelTokenParallel:
             cu_seqlens_kv_padded=cu_seqlens_padded,
             max_seqlen_q=combined_padded_seqlen,
             max_seqlen_kv=combined_padded_seqlen,
-            qkv_format='thd',
+            qkv_format=qkv_format,
         )
 
         combined_embeddings, new_labels, new_loss_mask, packed_seq_params = (
-            self.model._process_embedding_token_parallel(
+            model._process_embedding_token_parallel(
                 combined_embeddings, new_labels, new_loss_mask, packed_seq_params
             )
         )
 
-        # Calculate the expected padded seq length
-        if self.cp_size > 1 and self.sequence_parallel:
-            padding_factor = self.tp_size * self.cp_size * 2
-        elif self.cp_size > 1:
-            padding_factor = self.cp_size * 2
-        elif self.sequence_parallel:
-            padding_factor = self.tp_size
-
-        padded_seq_len = int(
-            (combined_padded_seqlen + (padding_factor - 1)) // padding_factor * padding_factor
-        )
-
         # Check if output shape is as expected
-        if self.cp_size > 1 and self.sequence_parallel:
-            # THD format
-            assert combined_embeddings.shape[0] == batch_size * (
-                padded_seq_len / (self.tp_size * self.cp_size)
-            )
-            assert combined_embeddings.shape[1] == 1
-        elif self.cp_size > 1:
-            # THD format
-            assert combined_embeddings.shape[0] == batch_size * (padded_seq_len / self.cp_size)
-            assert combined_embeddings.shape[1] == 1
+        if cp_size > 1 and sequence_parallel:
+            if padding:
+                # THD format
+                assert combined_embeddings.shape[0] == batch_size * (
+                    combined_padded_seqlen / (tp_size * cp_size)
+                )
+                assert combined_embeddings.shape[1] == 1
+            else:
+                # SBHD format
+                assert combined_embeddings.shape[0] == (
+                    combined_padded_seqlen / (tp_size * cp_size)
+                )
+                assert combined_embeddings.shape[1] == batch_size
+        elif cp_size > 1:
+            if padding:
+                # THD format
+                assert combined_embeddings.shape[0] == batch_size * (
+                    combined_padded_seqlen / cp_size
+                )
+                assert combined_embeddings.shape[1] == 1
+            else:
+                # SBHD format
+                assert combined_embeddings.shape[0] == (combined_padded_seqlen / cp_size)
+                assert combined_embeddings.shape[1] == batch_size
         else:
             # SBHD format
-            assert combined_embeddings.shape[0] == padded_seq_len / self.tp_size
+            assert combined_embeddings.shape[0] == combined_padded_seqlen / tp_size
             assert combined_embeddings.shape[1] == batch_size
 
 
@@ -690,7 +771,7 @@ def test_llava_model_parallelism(dtp, dpp, etp, epp):
     model_parallel_cuda_manual_seed(123)
 
     language_config = TransformerConfig(
-        num_layers=8,
+        num_layers=12,
         hidden_size=language_hidden_size,
         num_attention_heads=language_num_attention_heads,
         use_cpu_initialization=False,
@@ -762,7 +843,7 @@ def test_llava_model_parallelism(dtp, dpp, etp, epp):
     add_decoder = False if (pp_rank == 0 and epp == 1) else True
 
     language_config = TransformerConfig(
-        num_layers=8,
+        num_layers=12,
         hidden_size=language_hidden_size,
         num_attention_heads=language_num_attention_heads,
         use_cpu_initialization=False,
@@ -895,3 +976,39 @@ def test_llava_model_parallelism(dtp, dpp, etp, epp):
 
     Utils.destroy_model_parallel()
     torch.cuda.empty_cache()
+
+
+@pytest.mark.internal
+@pytest.mark.parametrize(
+    "cp_size, tp_size, has_sp, seq_len, expected_padding",
+    [(1, 1, False, 99, 0), (2, 2, True, 99, 5), (2, 2, False, 99, 1)],
+)
+def test_get_padding(cp_size, tp_size, has_sp, seq_len, expected_padding):
+    """Test calculating padding for context parallel."""
+    padding = context_parallel.get_padding(seq_len, cp_size, tp_size, has_sp)
+
+    assert padding == expected_padding
+
+
+@pytest.mark.internal
+@pytest.mark.parametrize(
+    "tokens, img_seq_len, padding_needed, cp_size, expected_seq_len",
+    [(torch.ones((1, 100)), 100, 0, 2, 200), (torch.ones((1, 100)), 128, 1, 2, 227)],
+)
+def test_get_packed_seq_params(tokens, img_seq_len, padding_needed, cp_size, expected_seq_len):
+    """Test creating PackedSeqParams for context parallel."""
+    packed_seq_params = context_parallel.get_packed_seq_params(
+        tokens, img_seq_len, padding_needed, cp_size
+    )
+
+    assert torch.equal(
+        packed_seq_params.cu_seqlens_q, torch.tensor([0, expected_seq_len], dtype=torch.int32)
+    )
+
+    if padding_needed > 0:
+        padded_seq_len = tokens.shape[1] + img_seq_len
+        assert torch.equal(
+            packed_seq_params.cu_seqlens_q_padded,
+            torch.tensor([0, padded_seq_len], dtype=torch.int32),
+        )
+        assert packed_seq_params.max_seqlen_q == padded_seq_len
