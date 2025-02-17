@@ -6,7 +6,9 @@ import pytest
 import torch
 
 from megatron.core import parallel_state
-from megatron.core.distributed import DistributedDataParallelConfig, ParamAndGradBuffer
+from megatron.core.distributed import DistributedDataParallel, DistributedDataParallelConfig
+from megatron.core.distributed.param_and_grad_buffer import partition_buckets
+from megatron.core.transformer import TransformerConfig
 from tests.unit_tests.test_utilities import TestModel, Utils
 
 
@@ -24,6 +26,7 @@ def get_model_and_buffers(
         grad_reduce_in_fp32=True,
         use_distributed_optimizer=use_distributed_optimizer,
         overlap_grad_reduce=overlap_grad_reduce,
+        bucket_size=bucket_size,
     )
     model = TestModel(
         input_dim=input_dim,
@@ -31,27 +34,21 @@ def get_model_and_buffers(
         num_layers=num_layers,
         bias=bias,
         shared_embedding=shared_embedding,
-    )
-    params = list(model.parameters())
-    param_to_name = {}
-    for name, param in model.named_parameters():
-        param_to_name[param] = name
+    ).bfloat16()
 
-    param_and_grad_buffer = ParamAndGradBuffer(
-        ddp_config,
-        param_dtype=torch.bfloat16,
-        grad_dtype=torch.float32,
-        params=params,
-        data_parallel_group=parallel_state.get_data_parallel_group(),
-        bucket_size=bucket_size,
-        param_to_name=param_to_name,
-        gradient_scaling_factor=1.0,
+    # Wrap with DistributedDataParallel, and get underlying buffer.
+    # Use dummy TransformerConfig with mostly default values. Avoid divide-by-zero
+    # errors for num_attention_heads and num_layers.
+    model = DistributedDataParallel(
+        TransformerConfig(num_attention_heads=1, num_layers=1), ddp_config=ddp_config, module=model
     )
+    assert len(model.buffers) == 1
+    param_and_grad_buffer = model.buffers[0]
 
     return model, param_and_grad_buffer
 
 
-@pytest.mark.parametrize("bucket_size", [None, 9999, 10000, 10001, 19999, 20000])
+@pytest.mark.parametrize("bucket_size", [None, 9000, 9025, 9050, 18000, 18050, 20000])
 @pytest.mark.parametrize("use_distributed_optimizer", [False, True])
 @pytest.mark.parametrize("bias", [False, True])
 @pytest.mark.parametrize("shared_embedding", [False, True])
@@ -75,7 +72,7 @@ def test_bucket_sizes(
         shared_embedding=shared_embedding,
         bucket_size=bucket_size,
         use_distributed_optimizer=use_distributed_optimizer,
-        overlap_grad_reduce=False,
+        overlap_grad_reduce=True,
     )
 
     actual_numel_in_each_bucket = [
@@ -175,14 +172,24 @@ def test_grad_sync(use_distributed_optimizer: bool, overlap_grad_reduce: bool):
         use_distributed_optimizer=use_distributed_optimizer,
         overlap_grad_reduce=overlap_grad_reduce,
     )
+    bucket_groups = partition_buckets([param_and_grad_buffer])
+    param_to_bucket_group = {}
+    for bucket_group in bucket_groups:
+        for param in bucket_group.params:
+            assert param not in param_to_bucket_group
+            param_to_bucket_group[param] = bucket_group
 
     param_and_grad_buffer.grad_data.data.fill_(1.0)
     expected_grad_data_value_after_collective = 1
     if torch.distributed.get_rank() == 0 or not use_distributed_optimizer:
         expected_grad_data_value_after_collective = parallel_state.get_data_parallel_world_size()
+    # Default scaling behavior in DDP involves dividing by the data-parallel size.
+    expected_grad_data_value_after_collective /= parallel_state.get_data_parallel_world_size()
 
     params = list(model.parameters())
     for i, param in enumerate(params):
+        assert param in param_to_bucket_group
+        bucket_group = param_to_bucket_group[param]
         register_grad_sync_context = (
             contextlib.nullcontext() if overlap_grad_reduce else pytest.raises(AssertionError)
         )
@@ -192,17 +199,17 @@ def test_grad_sync(use_distributed_optimizer: bool, overlap_grad_reduce: bool):
             finish_grad_sync_context = pytest.raises(AssertionError)
 
         with register_grad_sync_context:
-            param_and_grad_buffer.register_grad_ready(param)
+            bucket_group.register_grad_ready(param)
         with finish_grad_sync_context:
             # When overlap_grad_reduce is True, this should throw an assertion error until all
             # params in the model have registered their grad above.
             # When overlap_grad_reduce is False, the collective is forced through.
-            param_and_grad_buffer.finish_grad_sync()
+            bucket_group.finish_grad_sync()
 
         expected_grad_data_value = expected_grad_data_value_after_collective
         if overlap_grad_reduce and i < (len(params) - 1):
             expected_grad_data_value = 1
-        assert int(param_and_grad_buffer.grad_data[0]) == expected_grad_data_value
+        assert param_and_grad_buffer.grad_data[0] == expected_grad_data_value
 
         if not overlap_grad_reduce:
             # Reset grad_data for subsequent collectives.
