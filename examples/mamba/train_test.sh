@@ -37,7 +37,7 @@ esac
 # order_data_path = ""
 # /cpfs01/shared/public/msm/workspace/large-context-llm/Megatron-LM/exp-preprocess-data/matrix-206b
 
-DATA_DIR="/cpfs01/shared/public/msm/workspace/large-context-llm/megatron-exp/exp-preprocess-data/matrix-206b"
+DATA_DIR="/sharedata/sy/data/matrix-206b"
 DATA_PATH="
 ${DATA_DIR}/cc_en.0000_text_document 
 ${DATA_DIR}/cc_en.0001_text_document 
@@ -60,9 +60,9 @@ ${DATA_DIR}/instruction_all.0000_text_document
 "
 # VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
-TOKENIZER_PATH="/cpfs01/shared/public/sy/model/map_neo_7b"
+TOKENIZER_PATH="/sharedata/sy/model/map_neo_7b"
 PROJECT_DIR="mamba"
-EXP_NAME="arch_test_data_v2"
+EXP_NAME="mamba_base_test"
 LOG_DIR="./logs/${EXP_NAME}"
 mkdir -p "${LOG_DIR}"
 # LOG_THROUGHPUT=true
@@ -82,8 +82,8 @@ mkdir -p ${CHECKPOINT_DIR}
 mkdir -p ${DATACACHE_DIR}
 mkdir -p ${TENSORBOARD_DIR}
 
-export TRITON_CACHE_DIR="./triton-cache/"
-export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
+# export TRITON_CACHE_DIR="./triton-cache/"
+# export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 SEQ_LEN=4096
 TRAIN_SAMPLES=50292968  # 206b tokens / 4096
@@ -115,7 +115,6 @@ options=" \
        --hybrid-mlp-ratio 0.5 \
        --seq-length ${SEQ_LEN} \
        --max-position-embeddings ${SEQ_LEN} \
-       --num-experts 16 \
        --train-samples ${TRAIN_SAMPLES} \
        --lr-warmup-samples ${LR_WARMUP_SAMPLES} \
        --lr-decay-samples ${LR_DECAY_SAMPLES} \
@@ -141,15 +140,13 @@ options=" \
        --adam-beta1 0.9 \
        --adam-beta2 0.95 \
        --log-interval 10 \
-       --save-interval 2000 \
-       --eval-interval 2000 \
+       --save-interval 100 \
+       --eval-interval 100 \
        --eval-iters 32 \
        --bf16 \
        --use-mcore-models \
        --spec megatron.core.models.mamba.mamba_layer_specs mamba_stack_spec \
        --no-create-attention-mask-in-dataloader \
-       --wandb-project ${PROJECT_DIR} \
-       --wandb-exp-name ${EXP_NAME} \
        --tensorboard-dir ${TENSORBOARD_DIR} \
        --log-timers-to-tensorboard \
        --log-throughput "

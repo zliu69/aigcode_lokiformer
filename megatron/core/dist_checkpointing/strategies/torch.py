@@ -463,18 +463,6 @@ class MCoreSavePlanner(DefaultSavePlanner):
             ), 'Cannot run decentralized plan with flatten_state_dict=True'
 
     def create_local_plan(self) -> SavePlan:
-<<<<<<< HEAD
-        plan = create_default_local_save_plan(self.state_dict, self.is_coordinator)
-        # self._add_non_coordinator_iobytes_request(plan)
-        if packaging.version.Version(torch.__version__) <= packaging.version.Version("2.3"):
-            self._add_non_coordinator_iobytes_request(plan)
-        if self.flatten_state_dict:
-            plan = dataclasses.replace(plan, planner_data=self.mappings)
-        plan = MCoreSavePlan(
-            items=plan.items,
-            storage_data=plan.storage_data,
-            planner_data=plan.planner_data,
-=======
         """Adds IOBytes write request on non-coordinator ranks."""
 
         # NOTE: for PyT 2.4.0a0 we can't rely on `create_default_local_save_plan` because
@@ -494,7 +482,6 @@ class MCoreSavePlanner(DefaultSavePlanner):
         self.plan = MCoreSavePlan(
             items=write_items,
             planner_data=self.mappings,
->>>>>>> 21f8cbb7ff969f13dbae12938526d7db316f1285
             mcore_data={
                 k: sh_ten.mcore_metadata
                 for k, sh_ten in self.state_dict.items()

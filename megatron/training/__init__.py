@@ -12,7 +12,7 @@ from .global_vars import get_adlr_autoresume
 from .global_vars import get_timers
 from .initialize  import initialize_megatron
 from .training import pretrain, get_model, get_train_valid_test_num_samples
-
-from .utils import (print_rank_0,
+from megatron.global_vars import print_rank_0
+from .utils import (
                     is_last_rank,
                     print_rank_last)

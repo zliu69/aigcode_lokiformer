@@ -1,9 +1,10 @@
 # Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
+from megatron.global_vars import print_rank_0
 import logging
 from enum import Enum
 from typing import List, Optional, Tuple
-from megatron.training import print_rank_0
+
 
 import numpy
 import torch
