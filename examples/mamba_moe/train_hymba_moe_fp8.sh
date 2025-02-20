@@ -95,7 +95,7 @@ ${DATA_DIR}/instruction_all.0000_text_document
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/sharedata/sy/model/map_neo_7b"
 PROJECT_DIR="mamba_moe"
-EXP_NAME="hymba_moe_h200_fp8"
+EXP_NAME="hymba_moe_h200_fp8_new_megatron_v1"
 # EXP_NAME="test_test_1"
 LOG_DIR="./logs/${EXP_NAME}"
 mkdir -p ${LOG_DIR}
@@ -179,15 +179,26 @@ options=" \
        --save-interval 1000 \
        --eval-interval 1000 \
        --eval-iters 32 \
-       --bf16
-       --use-mcore-models \
+       --bf16 \
+       --fp8-format hybrid \
+       --transformer-impl transformer_engine \
+       --distributed-backend nccl \
+       --no-gradient-accumulation-fusion \
        --no-create-attention-mask-in-dataloader \
+       --tensorboard-dir ${TENSORBOARD_DIR} \
        --wandb-project ${PROJECT_DIR} \
        --wandb-exp-name ${EXP_NAME} \
-       --tensorboard-dir ${TENSORBOARD_DIR} \
        --log-timers-to-tensorboard \
-       --log-throughput "
-    #    --context-parallel-size 8 " 
+       --log-throughput \
+       --num-experts 8 \
+       --moe-router-topk 2 \
+       --moe-router-load-balancing-type aux_loss \
+       --moe-aux-loss-coeff 1e-2 \
+       --moe-grouped-gemm \
+       --moe-token-dispatcher-type alltoall \
+       --overlap-param-gather \
+       --overlap-grad-reduce \
+       "
        
      
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"      

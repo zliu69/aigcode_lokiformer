@@ -238,9 +238,9 @@ def get_gpt_layer_with_transformer_engine_spec_mamba(
                         ),
                     ),
                     self_attn_bda=get_bias_dropout_add,
-                    pre_mlp_layernorm=IdentityOp,  # 不需要 MLP
-                    mlp=None,
-                    mlp_bda=None,
+                    # pre_mlp_layernorm=IdentityOp,  # 不需要 MLP
+                    # mlp=None,
+                    # mlp_bda=None,
                 ),
             )
     elif layer_type in ['mlp', 'moe']:
@@ -254,8 +254,15 @@ def get_gpt_layer_with_transformer_engine_spec_mamba(
         return ModuleSpec(
             module=TransformerLayer,
             submodules=TransformerLayerSubmodules(
-                self_attention=None,  # 不需要 attention
-                self_attn_bda=None,
+                # self_attention=ModuleSpec(
+                #     module=IdentityOp,
+                #     params={},
+                #     submodules=None
+                # ),
+                # self_attn_bda=ModuleSpec(
+                #     module=IdentityOp,
+                #     params={'bias': False, 'add_residual': False},
+                # ),
                 pre_mlp_layernorm=TENorm if experts else IdentityOp,
                 mlp=mlp,
                 mlp_bda=get_bias_dropout_add,
@@ -445,8 +452,15 @@ def get_gpt_layer_local_spec_mamba(
         return ModuleSpec(
             module=TransformerLayer,
             submodules=TransformerLayerSubmodules(
-                self_attention=None,  # 不需要 attention
-                self_attn_bda=None,
+                self_attention=ModuleSpec(
+                    module=IdentityOp,
+                    params={},
+                    submodules=None
+                ),  
+                self_attn_bda=ModuleSpec(
+                    module=IdentityOp,
+                    params={'bias': False, 'add_residual': False},
+                ),
                 pre_mlp_layernorm=LNImpl if experts else IdentityOp,
                 mlp=mlp,
                 mlp_bda=get_bias_dropout_add,

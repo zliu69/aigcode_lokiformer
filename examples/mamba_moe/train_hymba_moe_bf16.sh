@@ -95,7 +95,7 @@ ${DATA_DIR}/instruction_all.0000_text_document
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/sharedata/sy/model/map_neo_7b"
 PROJECT_DIR="mamba_moe"
-EXP_NAME="hymba_moe_h200_bf16"
+EXP_NAME="hymba_moe_h200_bf16_new_megatron_baseline_v2"
 # EXP_NAME="test_test_1"
 LOG_DIR="./logs/${EXP_NAME}"
 mkdir -p ${LOG_DIR}
@@ -179,10 +179,12 @@ options=" \
        --save-interval 1000 \
        --eval-interval 1000 \
        --eval-iters 32 \
-       --bf16
+       --bf16 \
        --use-mcore-models \
        --no-create-attention-mask-in-dataloader \
        --tensorboard-dir ${TENSORBOARD_DIR} \
+       --wandb-project ${PROJECT_DIR} \
+       --wandb-exp-name ${EXP_NAME} \
        --log-timers-to-tensorboard \
        --log-throughput \
        --num-experts 8 \
