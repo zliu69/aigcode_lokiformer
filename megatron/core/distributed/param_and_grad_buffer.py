@@ -167,6 +167,7 @@ class Bucket:
         if not self.ddp_config.overlap_grad_reduce:
             self.start_grad_sync()
             return
+        # print("### finish_grad_sync communication_handle: {}\n is_communication_outstanding: {}\nself.params_list: {}\n self.params: {}\n self.params_with_grad: {}\nself.param_data : {}\nself.grad_data: {}\nself.data_parallel_group: {}\nself.data_parallel_world_size: {}\nself.data_parallel_rank: {}\n".format(self.communication_handle, self.is_communication_outstanding, self.params_list, self.params, self.params_with_grad, self.param_data, self.grad_data, self.data_parallel_group, self.data_parallel_world_size, self.data_parallel_rank))
         assert self.communication_handle is not None and self.is_communication_outstanding, (
             f'Communication call has not been issued for this bucket '
             f'({len(self.params_with_grad)}/{len(self.params)} params have grad available)'
@@ -535,6 +536,7 @@ class ParamAndGradBuffer:
         communication ops.
         """
         for bucket in self.buckets:
+            # print("### finish_grad_sync: bucket: {}\n".format(bucket))
             bucket.finish_grad_sync()
 
     def register_grad_ready(self, param: torch.nn.Parameter):

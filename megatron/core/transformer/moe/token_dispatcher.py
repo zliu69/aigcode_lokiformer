@@ -295,7 +295,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
     """
 
     def __init__(
-        self, num_local_experts: int, local_expert_indices: List[int], config: TransformerConfig
+        self, num_local_experts: int, local_expert_indices: List[int], config: TransformerConfig, num_experts: Optional[int] = None 
     ) -> None:
         """
         Initialize the AlltoAll token dispatcher.
@@ -309,7 +309,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
         self.router_topk = config.moe_router_topk
         self.hidden_shape = None
         self.num_local_experts = num_local_experts
-        self.num_experts = config.num_moe_experts
+        self.num_experts = config.num_moe_experts if not num_experts else num_experts
         assert self.num_local_experts > 0, "Expected at least one expert"
         self.local_expert_indices = local_expert_indices
         assert (
@@ -413,6 +413,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
             # ===================================================
             # Calculate input_splits, output_splits for alltoall/allgather in variable size.
             # ===================================================
+            # print("###### MoEAlltoAllTokenDispatcher self.ep_size: {},\n self.num_local_experts: {}\n".format(self.ep_size, self.num_local_experts))
             self.input_splits = (
                 num_local_tokens_per_expert.reshape(self.ep_size, self.num_local_experts)
                 .sum(axis=1)

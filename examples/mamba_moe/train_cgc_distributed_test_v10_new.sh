@@ -52,7 +52,7 @@ ${DATA_DIR}/instruction_all.0000_text_document
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 TOKENIZER_PATH="/sharedata/sy/model/map_neo_7b"
 PROJECT_DIR="mamba_moe"
-EXP_NAME="cgc_05B_exp_moe_ourput_stack_residual_tenorm_mlp_pp1_vp1_tp1_ep8_bs4_sq2048"
+EXP_NAME="cgc_05B_exp_moe_ourput_9_3_stack_residual_tenorm_mlp_pp1_vp1_tp1_ep8_bs4_sq2048"
 GROUP_NAME="mamba_moe_base"
 LOG_DIR="./logs/${EXP_NAME}"
 mkdir -p ${LOG_DIR}
@@ -120,8 +120,8 @@ GPT_MODEL_ARGS=(
 )
 
 MOE_ARGS=(
-    --num-experts 8
-    --moe-router-topk 2
+    --num-experts 9
+    --moe-router-topk 3
     --moe-router-load-balancing-type aux_loss
     --moe-aux-loss-coeff 1e-2
     --moe-grouped-gemm
@@ -175,10 +175,10 @@ TRAINING_ARGS=(
 )
 
 MODEL_PARALLEL_ARGS=(
-	--tensor-model-parallel-size 1
+	--tensor-model-parallel-size 4
 	--pipeline-model-parallel-size 1
     # --num-layers-per-virtual-pipeline-stage 2
-    --expert-model-parallel-size 8
+    --expert-model-parallel-size 1
     --use-distributed-optimizer
     --sequence-parallel
     # --pipeline-model-parallel-size 1 

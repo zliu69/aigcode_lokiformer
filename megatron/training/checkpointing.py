@@ -385,6 +385,7 @@ def save_checkpoint(iteration, model, optimizer, opt_param_scheduler, num_floati
             if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
                 # TODO Handle non-empty directories (e.g., after a crash during saving).
                 ensure_directory_exists(checkpoint_name, check_parent=False)
+            # print("### save_checkpoint  checkpointing_context: {}\n".format(checkpointing_context))
             if checkpointing_context is not None and 'save_strategy' in checkpointing_context:
                 save_strategy = checkpointing_context['save_strategy']
                 # Already saved once before - don't need to rerun sharding validation
@@ -402,6 +403,8 @@ def save_checkpoint(iteration, model, optimizer, opt_param_scheduler, num_floati
                 checkpointing_context['save_strategy'] = save_strategy
             end_ckpt = time()
             logger.debug(f"rank: {rank}, takes {end_ckpt - start_ckpt} to prepare state dict for ckpt ")
+            
+            # print("### save_checkpoint  state_dict: {}\ncheckpoint_name: {}\nsave_strategy: {}\nasync_sharded_save: {}\nvalidate_access_integrity: {}\n".format(state_dict, checkpoint_name, save_strategy, args.async_save, validate_sharding_integrity))
             async_save_request = dist_checkpointing.save(state_dict, checkpoint_name, save_strategy,
                                                          async_sharded_save=args.async_save,
                                                          validate_access_integrity=validate_sharding_integrity)

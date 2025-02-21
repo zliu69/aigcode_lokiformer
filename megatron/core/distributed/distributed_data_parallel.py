@@ -270,7 +270,9 @@ class DistributedDataParallel(MegatronModule):
         calls to complete. When overlap_grad_reduce is set to False, calls synchronous
         communication ops.
         """
+        # print("### finish_grad_sync: self.buffers: {}\nself.expert_parallel_buffers: {}\n".format(self.buffers, self.expert_parallel_buffers))
         for buffer in self.buffers + self.expert_parallel_buffers:
+            # print("### finish_grad_sync: buffer: {}\n".format(buffer))
             buffer.finish_grad_sync()
 
     def zero_grad_buffer(self):

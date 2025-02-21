@@ -1853,6 +1853,10 @@ def _add_moe_args(parser):
                        help='Number of convolution step.')
     group.add_argument('--cgc-experts-groups', type=int, default=None,
                        help='Number of Experts Groups in CGC (None means no CGC)')
+    group.add_argument('--cgc-first-level-experts-num', type=int, default=None,
+                       help='Number of Experts in CGC first level (None means no CGC)')
+    group.add_argument('--cgc-second-level-experts-num', type=int, default=None,
+                       help='Number of Experts in CGC first level (None means no CGC)')
     group.add_argument('--cgc-router-topk', type=int, default=1,
                        help='Number of experts groups to route to for each token. The default is 1.')
     group.add_argument('--moe-router-load-balancing-type', type=str,

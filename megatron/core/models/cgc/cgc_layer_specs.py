@@ -12,6 +12,9 @@ from megatron.core.transformer.mlp import MLP, MLPSubmodules, CGC_MLP
 from megatron.core.transformer.moe.moe_layer import MoELayer
 from megatron.core.transformer.moe.moe_layer_v2 import MoELayerV2, MOESubmodules
 from megatron.core.transformer.moe.cgc_layer import CGCLayer, CGCSubmodules
+from megatron.core.transformer.moe.cgc_layer_v2 import CGCLayerV2, CGCSubmodulesV2
+from megatron.core.transformer.moe.cgc_layer_v3 import CGCLayerV3, CGCSubmodulesV3
+# , CGCLayerV2
 # , CGCSubmodules
 from megatron.core.transformer.spec_utils import ModuleSpec
 from megatron.core.transformer.transformer_cgc_layer import (
@@ -21,6 +24,8 @@ from megatron.core.transformer.transformer_cgc_layer import (
     TransformerCGCLayerSubmodules_v2,
     TransformerCGCLayer_v3, 
     TransformerCGCLayerSubmodules_v3,
+    TransformerCGCLayer_v4, 
+    TransformerCGCLayerSubmodules_v4,
 )
 
 try:
@@ -70,10 +75,10 @@ def get_cgc_layer_with_transformer_engine_spec(
     Returns:
         ModuleSpec: Module specification with TE modules
     """
-    # print("### get_gpt_layer_with_transformer_engine_spec num_experts: {}\n moe_grouped_gemm: {}\n qk_layernorm: {}\n".format(num_experts, moe_grouped_gemm, qk_layernorm))
-    # moe = _get_mlp_module_spec(
-    #     use_te=True, num_experts=num_experts, moe_grouped_gemm=moe_grouped_gemm
-    # )
+    print("### get_gpt_layer_with_transformer_engine_spec num_experts: {}\n moe_grouped_gemm: {}\n qk_layernorm: {}\n".format(num_experts, moe_grouped_gemm, qk_layernorm))
+    moe = _get_mlp_module_spec(
+        use_te=True, num_experts=num_experts, moe_grouped_gemm=moe_grouped_gemm
+    )
     # print("### get_gpt_layer_with_transformer_engine_spec moe: {}\n".format(moe))
     # mlp = _get_mlp_module_spec(
     #     use_te=True, num_experts=None, moe_grouped_gemm=moe_grouped_gemm
@@ -99,17 +104,52 @@ def get_cgc_layer_with_transformer_engine_spec(
     #         pre_moe_layernorm=TENorm,
     #         moe=moe,
     #         moe_bda=get_bias_dropout_add,
-    #         pre_mlp_layernorm=TENorm,
-    #         mlp=mlp,
-    #         mlp_bda=get_bias_dropout_add,
+    #         # pre_mlp_layernorm=IdentityOp,
+    #         # mlp=IdentityOp,
+    #         # mlp_bda=IdentityOp,
+    #         # pre_mlp_layernorm=TENorm,
+    #         # mlp=mlp,
+    #         # mlp_bda=get_bias_dropout_add,
     #     ),
     # )
+    # return ModuleSpec(
+    #         module=TransformerCGCLayer_v4,
+    #         submodules=TransformerCGCLayerSubmodules_v4(
+    #             self_attention=ModuleSpec(
+    #                 module=SelfAttention,
+    #                 params={"attn_mask_type": AttnMaskType.causal},
+    #                 submodules=SelfAttentionSubmodules(
+    #                     linear_qkv=TELayerNormColumnParallelLinear,
+    #                     core_attention=TEDotProductAttention,
+    #                     linear_proj=TERowParallelLinear,
+    #                     # TENorm significantly harms convergence when used
+    #                     # for QKLayerNorm; we instead use the Apex implementation.
+    #                     q_layernorm=FusedLayerNorm if qk_layernorm else IdentityOp,
+    #                     k_layernorm=FusedLayerNorm if qk_layernorm else IdentityOp,
+    #                 ),
+    #             ),
+    #             self_attn_bda=get_bias_dropout_add,
+    #             # pre_moe_layernorm=TENorm,
+    #             moe=moe,
+    #             # moe_bda=get_bias_dropout_add,
+    #             # pre_mlp_layernorm=IdentityOp,
+    #             # mlp=IdentityOp,
+    #             # mlp_bda=IdentityOp,
+    #             # pre_mlp_layernorm=TENorm,
+    #             # mlp=mlp,
+    #             # mlp_bda=get_bias_dropout_add,
+    #         ),
+    #     )
 
-    print("### get_gpt_layer_with_transformer_engine_spec num_experts: {}\n moe_grouped_gemm: {}\n qk_layernorm: {}\n".format(num_experts, moe_grouped_gemm, qk_layernorm))
+    # print("### get_gpt_layer_with_transformer_engine_spec num_experts: {}\n moe_grouped_gemm: {}\n qk_layernorm: {}\n".format(num_experts, moe_grouped_gemm, qk_layernorm))
     moe = _get_mlp_module_spec(
         use_te=True, num_experts=num_experts, moe_grouped_gemm=moe_grouped_gemm
     )
     print("### get_gpt_layer_with_transformer_engine_spec moe: {}\n".format(moe))
+    # mlp = _get_mlp_module_spec(
+    #     use_te=True, num_experts=None, moe_grouped_gemm=moe_grouped_gemm
+    # )
+    # print("### get_gpt_layer_with_transformer_engine_spec mlp: {}\n".format(mlp))
     return ModuleSpec(
         module=TransformerCGCLayer_v3,
         submodules=TransformerCGCLayerSubmodules_v3(
@@ -130,6 +170,9 @@ def get_cgc_layer_with_transformer_engine_spec(
             pre_moe_layernorm=TENorm,
             moe=moe,
             moe_bda=get_bias_dropout_add,
+            # pre_mlp_layernorm=TENorm,
+            # mlp=mlp,
+            # mlp_bda=get_bias_dropout_add,
         ),
     )
 
@@ -272,24 +315,9 @@ def _get_mlp_module_spec(
         #         else None
         #     ),
         # )
-        # return ModuleSpec(
-        #         module=MoELayerV2,
-        #         submodules=MOESubmodules(
-        #             experts=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
-        #                 if not moe_grouped_gemm or use_te_grouped_gemm
-        #                 else None,
-        #             share_mlp=ModuleSpec(
-        #                         module=MLP,
-        #                         submodules=MLPSubmodules(
-        #                             linear_fc1=TEColumnParallelLinear if use_te else ColumnParallelLinear,
-        #                             linear_fc2=TERowParallelLinear if use_te else RowParallelLinear,
-        #                         ),
-        #                     ),
-        #         ),
-        #     )
         return ModuleSpec(
-                module=CGCLayer,
-                submodules=CGCSubmodules(
+                module=MoELayerV2,
+                submodules=MOESubmodules(
                     experts=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
                         if not moe_grouped_gemm or use_te_grouped_gemm
                         else None,
@@ -303,6 +331,68 @@ def _get_mlp_module_spec(
                 ),
             )
         # return ModuleSpec(
+        #         module=CGCLayer,
+        #         submodules=CGCSubmodules(
+        #             experts=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
+        #                 if not moe_grouped_gemm or use_te_grouped_gemm
+        #                 else None,
+        #             share_mlp=ModuleSpec(
+        #                         module=MLP,
+        #                         submodules=MLPSubmodules(
+        #                             linear_fc1=TEColumnParallelLinear if use_te else ColumnParallelLinear,
+        #                             linear_fc2=TERowParallelLinear if use_te else RowParallelLinear,
+        #                         ),
+        #                     ),
+        #             # expert_output_layernorm=TENorm,
+        #         ),
+        #     )
+        # return ModuleSpec(
+        #         module=CGCLayerV2,
+        #         submodules=CGCSubmodulesV2(
+        #             first_level_moe=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
+        #                 if not moe_grouped_gemm or use_te_grouped_gemm
+        #                 else None,
+        #             second_level_moe=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
+        #                 if not moe_grouped_gemm or use_te_grouped_gemm
+        #                 else None,
+        #             share_mlp=ModuleSpec(
+        #                         module=MLP,
+        #                         submodules=MLPSubmodules(
+        #                             linear_fc1=TEColumnParallelLinear if use_te else ColumnParallelLinear,
+        #                             linear_fc2=TERowParallelLinear if use_te else RowParallelLinear,
+        #                         ),
+        #                     ),
+        #             first_level_input_layernorm=TENorm,
+        #             first_level_output_bda=get_bias_dropout_add,
+        #             second_level_input_layernorm=TENorm,
+        #             second_level_output_bda=get_bias_dropout_add,
+        #             # expert_output_layernorm=TENorm,
+        #         ),
+        #     )
+        # return ModuleSpec(
+        #         module=CGCLayerV3,
+        #         submodules=CGCSubmodulesV3(
+        #             first_level_moe=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
+        #                 if not moe_grouped_gemm or use_te_grouped_gemm
+        #                 else None,
+        #             second_level_moe=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
+        #                 if not moe_grouped_gemm or use_te_grouped_gemm
+        #                 else None,
+        #             share_mlp=ModuleSpec(
+        #                         module=MLP,
+        #                         submodules=MLPSubmodules(
+        #                             linear_fc1=TEColumnParallelLinear if use_te else ColumnParallelLinear,
+        #                             linear_fc2=TERowParallelLinear if use_te else RowParallelLinear,
+        #                         ),
+        #                     ),
+        #             # first_level_input_layernorm=TENorm,
+        #             # first_level_output_bda=get_bias_dropout_add,
+        #             # second_level_input_layernorm=TENorm,
+        #             # second_level_output_bda=get_bias_dropout_add,
+        #             # expert_output_layernorm=TENorm,
+        #         ),
+        #     )
+        # return ModuleSpec(
         #     module=CGCLayer,
         #     submodules=(
         #         MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
@@ -311,15 +401,18 @@ def _get_mlp_module_spec(
         #     ),
         # )
         # return ModuleSpec(
-        #         module=CGCLayer,
+        #         module=CGCLayerV2,
         #         submodules=CGCSubmodules(
-        #             experts=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2) if not moe_grouped_gemm or use_te_grouped_gemm else None,
+        #             experts=MLPSubmodules(linear_fc1=linear_fc1, linear_fc2=linear_fc2)
+        #                 if not moe_grouped_gemm or use_te_grouped_gemm
+        #                 else None,
         #             share_mlp=ModuleSpec(
-        #                 module=MLP,
-        #                 submodules=MLPSubmodules(
-        #                     linear_fc1=TEColumnParallelLinear if use_te else ColumnParallelLinear,
-        #                     linear_fc2=TERowParallelLinear if use_te else RowParallelLinear,
-        #                 ),
-        #             ),
+        #                         module=MLP,
+        #                         submodules=MLPSubmodules(
+        #                             linear_fc1=TEColumnParallelLinear if use_te else ColumnParallelLinear,
+        #                             linear_fc2=TERowParallelLinear if use_te else RowParallelLinear,
+        #                         ),
+        #                     ),
+        #             expert_output_layernorm=IdentityOp,
         #         ),
         #     )

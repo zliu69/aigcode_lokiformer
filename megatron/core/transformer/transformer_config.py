@@ -247,6 +247,13 @@ class TransformerConfig(ModelParallelConfig):
     cgc_router_topk: int = 1
     """Number of experts groups to route to for each token."""
 
+    cgc_first_level_experts_num: int = None
+    """Number of experts in cgc first level."""
+
+    cgc_second_level_experts_num: int = None
+    """Number of experts in cgc second level."""
+
+
     shared_experts_num: int = None
     """Number of shared experts."""
 

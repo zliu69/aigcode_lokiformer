@@ -408,7 +408,7 @@ class TopKRouter(Router):
 class SharedTopKRouter(Router):
     """Route each token to the top-k experts."""
 
-    def __init__(self, config: TransformerConfig, num_experts: Optional[int] = None) -> None:
+    def __init__(self, config: TransformerConfig, num_experts: Optional[int] = None, topk: Optional[int] = None) -> None:
         """Initialize the zero token dropping router.
 
         Args:
@@ -419,8 +419,8 @@ class SharedTopKRouter(Router):
         if not num_experts:
             super().__init__(config=config, num_experts=config.num_moe_experts + config.shared_experts_num)
         else:
-            super().__init__(config=config, num_experts=num_experts + config.shared_experts_num)
-        self.topk = self.config.moe_router_topk
+            super().__init__(config=config, num_experts=num_experts)
+        self.topk = self.config.moe_router_topk if topk is None else topk
         self.routing_type = self.config.moe_router_load_balancing_type
         self.input_jitter = None
 
@@ -482,7 +482,10 @@ class SharedTopKRouter(Router):
         if self.topk < num_experts:
             experts_logits, shared_logits = torch.tensor_split(logits, (num_experts,), dim=1)
             scores, top_indices = torch.topk(experts_logits, k=self.topk, dim=1)
-            probs = torch.softmax(torch.cat((scores, shared_logits), dim=-1), dim=-1, dtype=torch.float32).type_as(logits)
+            if self.config.moe_router_gating_score_type == "sigmoid":
+                probs = torch.sigmoid(torch.cat((scores, shared_logits), dim=-1)).type_as(logits)
+            else:
+                probs = torch.softmax(torch.cat((scores, shared_logits), dim=-1), dim=-1, dtype=torch.float32).type_as(logits)
             if self.training:
             # Apply load balancing loss
                 tokens_per_expert = torch.bincount(top_indices.view(-1), minlength=num_experts)
@@ -493,8 +496,10 @@ class SharedTopKRouter(Router):
             return probs, top_indices
         else:
             # print("### SharedTopKRouter aux_loss_load_balancing logits: {}\n aux_loss_load_balancing logits shape: {}\n".format(logits, logits.shape))
-
-            probs = torch.softmax(logits, dim=-1, dtype=torch.float32).type_as(logits)
+            if self.config.moe_router_gating_score_type == "sigmoid":
+                probs = torch.sigmoid(logits).type_as(logits)
+            else:
+                probs = torch.softmax(logits, dim=-1, dtype=torch.float32).type_as(logits)
             # print("### SharedTopKRouter aux_loss_load_balancing probs: {}\n aux_loss_load_balancing probs shape: {}\n".format(probs, probs.shape))
 
             return probs, None
