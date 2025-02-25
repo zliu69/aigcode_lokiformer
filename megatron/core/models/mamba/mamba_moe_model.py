@@ -111,6 +111,7 @@ class MambaMoEModel(LanguageModule):
 
         # Output
         if post_process:
+            print("### MambaMoEModel post_process self.parallel_output: {}\n self.pre_process: {}\n self.share_embeddings_and_output_weights: {}\n".format(self.parallel_output, self.pre_process, self.share_embeddings_and_output_weights))
             self.output_layer = tensor_parallel.ColumnParallelLinear(
                 config.hidden_size,
                 self.vocab_size,

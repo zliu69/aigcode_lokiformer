@@ -384,6 +384,42 @@ class TransformerConfig(ModelParallelConfig):
     moe_permute_fusion: bool = False
     """Fuse token rearrangement ops during token dispatching."""
 
+    num_shared_experts: Optional[int] = 1
+    """Shared expert total num."""
+
+    input_conv_freq: int = None
+    """Frequency of 1d convolution to use on input."""
+
+    input_conv_init: float = None
+    """1d convolution init param."""
+
+    use_conv_bias: bool = False
+    """Enable convolution bias."""
+
+    conv_attention_kernel_size: int = 2
+    """Number of convolution step."""
+
+    use_kv_compressed_in_routing: bool = False
+    """Enable kv compressed for router, only support for mla self attention."""
+
+    use_knowledge_block: bool = False
+    """Enable knowledge block for input."""
+
+    knowledge_block_freq: int = None
+    """Frequency of knowledge block to use on input."""
+
+    knowledge_block_fields_num: int = None
+    """Knowledge block attention fields num."""
+
+    knowledge_block_heads_num: int = None
+    """Knowledge block attention heads num."""
+
+    knowledge_block_heads_dim: int = None
+    """Knowledge block attention heads dimension."""
+
+    hybrid_mlp_moe: bool = False
+    """Enable hybrid mlp & moe in hybrid mamba."""
+
     ##################
     # Context Parallel
     ##################

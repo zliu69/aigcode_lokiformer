@@ -9,6 +9,38 @@ logs
 .vscode
 local/
 .gitmodules
-wandb/
-onelogger.log
-onelogger.err
+
+# 忽略所有的 log 文件
+*log*
+examples/mamba/nohup_logs/
+examples/mamba_moe/nohup_logs/
+examples/gpt3/nohup_logs/
+examples/mitral/nohup_logs/
+
+# 忽略当前目录下的所有 cache 文件
+examples/mamba/data-cache/
+examples/mamba_moe/data-cache/
+examples/gpt3/data-cache/
+examples/mixtral/data-cache/
+examples/mamba/triton-cache/
+examples/mamba_moe/triton-cache/
+examples/gpt3/triton-cache/
+examples/mixtral/triton-cache/
+# 忽略 tensorboard wandb 目录下的所有文件
+examples/mamba/wandb/
+examples/mamba_moe/wandb/
+examples/gpt3/wandb/
+examples/mixtral/wandb/
+examples/mamba/tensorboard/
+examples/mamba_moe/tensorboard/
+examples/gpt3/tensorboard/
+examples/mixtral/tensorboard/
+
+# 忽略 ckpt 文件
+examples/mamba/checkpoints/
+examples/mamba_moe/checkpoints/
+examples/gpt3/checkpoints/
+examples/mixtral/checkpoints/
+
+# 忽略所有 .doc 文件，但排除 doc/folder/notes.doc
+# !doc/folder/notes.doc

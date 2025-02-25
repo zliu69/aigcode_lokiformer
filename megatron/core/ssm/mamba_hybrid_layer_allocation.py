@@ -59,7 +59,7 @@ def _allocate_auto(
     return layer_type_list
 
 def _allocate_auto_moe(
-    total_layers_count: int, target_attention_ratio: float, target_mlp_ratio: float
+    total_layers_count: int, target_attention_ratio: float, target_mlp_ratio: float, hybrid_mlp_moe: bool,
 ) -> list:
     # First, allocate attention (evenly spaced, starting and ending with mamba)
     attention_layers_count: int = round(total_layers_count * target_attention_ratio)
@@ -89,12 +89,15 @@ def _allocate_auto_moe(
         for l in range(total_layers_count):
             if layer_type_list[l] == Symbols.MAMBA:
                 if x < 0.5:
-                    if mlp_or_moe:
-                        layer_type_list[l] = Symbols.MLP
+                    if hybrid_mlp_moe:
+                        if mlp_or_moe:
+                            layer_type_list[l] = Symbols.MLP
+                        else:
+                            layer_type_list[l] = Symbols.MOE
+                    # switch between mlp and moe
+                        mlp_or_moe = not mlp_or_moe
                     else:
                         layer_type_list[l] = Symbols.MOE
-                    # switch between mlp and moe
-                    mlp_or_moe = not mlp_or_moe
                     x += mamba_to_mlp_ratio
                 else:
                     x -= 1
@@ -128,6 +131,7 @@ def allocate_layers_moe(
     target_attention_ratio: float,
     target_mlp_ratio: float,
     override_pattern: str = None,
+    hybrid_mlp_moe: bool = False,
 ) -> list:
     assert total_layers_count > 0
     assert target_attention_ratio >= 0.0 and target_attention_ratio <= 1.0
@@ -135,7 +139,7 @@ def allocate_layers_moe(
     assert target_attention_ratio + target_mlp_ratio <= 1.0
     # Note: target_mamba_ratio = 1.0 - target_attention_ratio - target_mlp_ratio
 
-    layer_type_list = _allocate_auto_moe(total_layers_count, target_attention_ratio, target_mlp_ratio)
+    layer_type_list = _allocate_auto_moe(total_layers_count, target_attention_ratio, target_mlp_ratio, hybrid_mlp_moe=hybrid_mlp_moe)
     # overide_pattern  is None
     target_moe_ratio = target_mlp_ratio / 2
     if override_pattern is not None:

@@ -40,6 +40,8 @@ class SharedExpertMLP(MLP):
         super().__init__(config=config, submodules=submodules)
 
         self.use_shared_expert_gate = gate
+        # self.use_shared_expert_gate = True
+        print("### SharedExpertMLP use_shared_expert_gate: {}\n".format(self.use_shared_expert_gate))
         if self.use_shared_expert_gate:
             # TODO: Add support for GPU initialization, which requires updating the golden values.
             self.gate_weight = torch.nn.Parameter(torch.empty((1, self.config.hidden_size)))
@@ -207,7 +209,7 @@ class SharedExpertMLP(MLP):
             self.cached_fc2_output = None
             set_tensor_grad_fn_sequence_sr(self.cached_output, torch.iinfo(torch.int).max)
 
-    def get_output(self):
+    def get_output(self, shared_probs: Optional[torch.Tensor] = None):
         """
         Gets the module forward output.
         This function is used to overlap shared experts with the dispatcher.
@@ -221,7 +223,10 @@ class SharedExpertMLP(MLP):
                 output = self.cached_output * self.gate_score
                 self.gate_score = None
             else:
-                output = self.cached_output
+                if shared_probs is not None:
+                    output = self.cached_output * shared_probs.view(self.cached_output.size(0), self.cached_output.size(1), -1)
+                else:
+                    output = self.cached_output
             self.cached_output = None
         torch.cuda.current_stream().wait_stream(self.stream)
         return output

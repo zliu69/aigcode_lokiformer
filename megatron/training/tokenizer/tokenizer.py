@@ -127,12 +127,13 @@ class _HuggingFaceTokenizer(MegatronTokenizer):
             raise EnvironmentError(
                 f"The transformers library must be installed to use huggingface_tokenizer_provider"
             )
-
+        # print("### _HuggingFaceTokenizer pretrained_model_name_or_path: {}\n".format(pretrained_model_name_or_path))
         # TODO(bnorick): download tokenizer once to lustre and use force offline to make sure all tasks read it from there
         self._tokenizer = transformers.AutoTokenizer.from_pretrained(
             pretrained_model_name_or_path=pretrained_model_name_or_path, trust_remote_code=True, **kwargs
         )
         self._vocab = self._tokenizer.get_vocab()
+        # print("### _HuggingFaceTokenizer vocab_size: {}\n vocab: {}\n".format(len(self._tokenizer), self._vocab))
         self._inv_vocab = {token_id: token for token, token_id in self._vocab.items()}
 
     @property

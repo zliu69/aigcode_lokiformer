@@ -100,6 +100,7 @@ def model_provider(pre_process=True, post_process=True) -> MambaMoEModel:
         config=config,
         use_transformer_engine=(args.transformer_impl == 'transformer_engine')
     )
+    print_rank_0(f" == all args: {args}")
     model = MambaMoEModel(
         config=config,
         mamba_moe_stack_spec=mamba_moe_stack_spec,

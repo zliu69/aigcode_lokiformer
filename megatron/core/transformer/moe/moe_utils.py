@@ -537,6 +537,100 @@ def topk_softmax_with_capacity(
         return final_probs, final_map, tokens_per_expert
 
 
+def topk_with_shared_experts(
+    logits: torch.Tensor,
+    topk: int,
+    shared_experts_num: int,
+    capacity_factor: Optional[float] = None,
+    pad_to_capacity: bool = False,
+    drop_policy: str = "probs",
+    use_pre_softmax: bool = False,
+    num_groups: Optional[int] = None,
+    group_topk: Optional[int] = None,
+    scaling_factor: Optional[float] = None,
+    deterministic_mode: bool = False,
+    score_function: str = "softmax",
+    expert_bias: Optional[torch.Tensor] = None,
+):
+    """Apply capacity and padding to the top-k selection.
+    Args:
+        logits (torch.Tensor): Logits tensor(special experts probs and shared experts probs).
+        topk (int): The number of experts to select for each token.
+        capacity_factor (float): The capacity factor of each expert. Will drop tokens if the number
+                               of tokens exceeds the capacity.
+        pad_to_capacity (bool): Whether to need padding in token drop mode.
+        drop_policy (str): The policy to drop tokens. Can be either "prob" or "position".
+                           If "prob", the tokens with the lowest probabilities will be dropped.
+                           If "position", tokens at the end of each batch will be dropped.
+        use_pre_softmax (bool): Whether to apply softmax before top-k selection.
+        num_groups (int): Number of groups for routed experts.
+        group_topk (int): Number of selected groups for each token.
+        scaling_factor (float): Scaling factor of routing score in top-k selection.
+        deterministic_mode (bool): Deprecated.
+        score_function (str): The score function to use. Can be either "softmax" or "sigmoid".
+        expert_bias (torch.Tensor): The bias added to logits for expert routing.
+
+    Returns:
+        Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+            - routing_probs (torch.Tensor): A tensor of shape [num_tokens, num_experts] containing
+              the routing probabilities for each token to each expert.
+            - routing_map (torch.Tensor): A mask tensor of shape [num_tokens, num_experts]
+              indicating which experts were selected for each token. True values represent
+              the selected experts.
+            - tokens_per_expert (torch.Tensor): A tensor of shape [num_experts] containing
+              the number of local tokens assigned to each expert before dropping and padding.
+    """
+    assert logits.dim() == 2, f"Expected 2D logits [num_tokens, num_experts], got {logits.dim()}."
+    experts_logits, shared_logits = torch.tensor_split(logits, (shared_experts_num-1,), dim=1)
+    num_tokens, num_experts = experts_logits.shape
+
+    def compute_topk(scores, topk, num_groups=None, group_topk=None):
+        if group_topk:
+            return group_limited_topk(
+                scores=scores,
+                topk=topk,
+                num_tokens=num_tokens,
+                num_experts=num_experts,
+                num_groups=num_groups,
+                group_topk=group_topk,
+            )
+        else:
+            return torch.topk(scores, k=topk, dim=1)
+
+    if score_function == "softmax":
+        scores, top_indices = compute_topk(experts_logits, topk, num_groups, group_topk)
+        probs = torch.softmax(torch.cat((scores, shared_logits), dim=-1), dim=-1, dtype=torch.float32).type_as(logits)
+        # probs = torch.softmax(scores, dim=-1, dtype=torch.float32).type_as(logits)
+    elif score_function == "sigmoid":
+
+        # if expert_bias is not None:
+        #     scores = torch.sigmoid(experts_logits)
+        #     scores_for_routing = scores + expert_bias
+        #     _, top_indices = compute_topk(scores_for_routing, topk, num_groups, group_topk)
+        #     scores = torch.gather(scores, dim=1, index=top_indices).type_as(logits)
+        # else:
+        scores, top_indices = compute_topk(experts_logits, topk, num_groups, group_topk)
+        probs = torch.sigmoid(torch.cat((scores, shared_logits), dim=-1)).type_as(logits)
+        # probs = scores / (scores.sum(dim=-1, keepdim=True) + 1e-20) if topk > 1 else scores
+    else:
+        raise ValueError(f"Invalid score_function: {score_function}")
+
+    if scaling_factor:
+        probs = probs * scaling_factor
+
+    experts_probs, shared_probs = torch.tensor_split(probs, (topk,), dim=-1)
+    # TODO Try using element-wise operations instead of scatter?
+    topk_masked_gates = torch.zeros_like(experts_logits).scatter(1, top_indices, experts_probs)
+    topk_map = torch.zeros_like(experts_logits).int().scatter(1, top_indices, 1).bool()
+    tokens_per_expert = topk_map.sum(dim=0)
+    # topk_masked_gates = torch.zeros_like(logits).scatter(1, top_indices, probs)
+    # topk_map = torch.zeros_like(logits).int().scatter(1, top_indices, 1).bool()
+    # tokens_per_expert = topk_map.sum(dim=0)
+
+
+    return topk_masked_gates, topk_map, tokens_per_expert, shared_probs
+
+
 def save_to_aux_losses_tracker(
     name: str,
     loss: torch.Tensor,
@@ -544,6 +638,7 @@ def save_to_aux_losses_tracker(
     num_layers: int,
     reduce_group: torch.distributed.ProcessGroup = None,
     avg_group: torch.distributed.ProcessGroup = None,
+    max_group: torch.distributed.ProcessGroup = None,
 ):
     """Save the auxiliary loss for logging.
     Args:
@@ -565,6 +660,7 @@ def save_to_aux_losses_tracker(
     tracker[name]["values"][layer_number - 1] += loss.detach()  # Aggregate the loss for the layer.
     tracker[name]["reduce_group"] = reduce_group
     tracker[name]["avg_group"] = avg_group
+    tracker[name]["max_group"] = max_group
 
 
 def clear_aux_losses_tracker():
@@ -574,14 +670,18 @@ def clear_aux_losses_tracker():
         tracker[name]["values"].zero_()
         tracker[name]["reduce_group"] = None
         tracker[name]["avg_group"] = None
+        tracker[name]["max_group"] = None
 
 
 def reduce_aux_losses_tracker_across_ranks():
     """Collect and reduce the auxiliary losses across ranks."""
     tracker = parallel_state.get_moe_layer_wise_logging_tracker()
+    # print("### reduce_aux_losses_tracker_across_ranks: {}\n".format(tracker))
     for name in tracker:
         values = tracker[name]["values"]
         # Collect aux losses across PP.
+        # print("### reduce_aux_losses_tracker_across_ranks name: {}\nvalues: {}\n".format(name, values))
+        # print("### parallel_state.get_pipeline_model_parallel_group: {}\n".format(parallel_state.get_pipeline_model_parallel_group()))
         torch.distributed.all_reduce(
             values, group=parallel_state.get_pipeline_model_parallel_group()
         )
@@ -591,6 +691,10 @@ def reduce_aux_losses_tracker_across_ranks():
         if tracker[name].get('avg_group') is not None:
             torch.distributed.all_reduce(
                 values, group=tracker[name]['avg_group'], op=torch.distributed.ReduceOp.AVG
+            )
+        if tracker[name].get('max_group') is not None:
+            torch.distributed.all_reduce(
+                values, group=tracker[name]['max_group'], op=torch.distributed.ReduceOp.MAX
             )
 
 

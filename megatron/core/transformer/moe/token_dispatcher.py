@@ -561,7 +561,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
         return global_input_tokens, tokens_per_expert
 
     def token_unpermutation(
-        self, hidden_states: torch.Tensor, bias: Optional[torch.Tensor] = None
+        self, hidden_states: torch.Tensor, bias: Optional[torch.Tensor] = None, shared_probs: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
         """
         Reverse the token permutation to restore the original order.
@@ -638,6 +638,6 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
 
         # Add shared experts output
         if self.shared_experts is not None:
-            shared_expert_output = self.shared_experts.get_output()
+            shared_expert_output = self.shared_experts.get_output(shared_probs)
             output += shared_expert_output
         return output, None

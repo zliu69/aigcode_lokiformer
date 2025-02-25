@@ -601,6 +601,7 @@ class MambaMixer(MegatronModule):
                 module_sharded_sd = make_sharded_tensors_for_checkpoint(
                     module_sd, f'{prefix}{name}.', {f'weight': 0, f'bias': 0}, sharded_offsets
                 )
+                print("### MambaMixer Add TP sharding for Conv1d: {}\n".format(module_sharded_sd))
 
             else:
                 module_sharded_sd = sharded_state_dict_default(
@@ -654,6 +655,8 @@ class MambaMixer(MegatronModule):
                 ['x', 'B', 'C'],
                 0,
             )
+
+            print("### MambaMixer {}{}: {}\n".format(prefix, conv_layer_name, sharded_state_dict[f'{prefix}{conv_layer_name}']))
 
         return sharded_state_dict
 

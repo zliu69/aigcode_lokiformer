@@ -7,6 +7,8 @@ from megatron.core.tensor_parallel.layers import ColumnParallelLinear, RowParall
 from megatron.core.transformer.mlp import MLPSubmodules
 from megatron.core.transformer.moe.experts import GroupedMLP, SequentialMLP, TEGroupedMLP
 from megatron.core.transformer.moe.moe_layer import MoELayer, MoESubmodules
+from megatron.core.transformer.moe.moe_layer_v2 import MoELayerV2, MoESubmodulesV2
+
 from megatron.core.transformer.moe.shared_experts import SharedExpertMLP
 from megatron.core.transformer.spec_utils import ModuleSpec
 from megatron.core.utils import get_te_version, is_te_min_version
@@ -75,7 +77,10 @@ def get_moe_module_spec(
     shared_experts = ModuleSpec(module=SharedExpertMLP, params={"gate": False}, submodules=mlp)
 
     # MoE module spec
+    # moe_module_spec = ModuleSpec(
+    #     module=MoELayer, submodules=MoESubmodules(experts=experts, shared_experts=shared_experts)
+    # )
     moe_module_spec = ModuleSpec(
-        module=MoELayer, submodules=MoESubmodules(experts=experts, shared_experts=shared_experts)
+        module=MoELayerV2, submodules=MoESubmodulesV2(experts=experts, shared_experts=shared_experts)
     )
     return moe_module_spec

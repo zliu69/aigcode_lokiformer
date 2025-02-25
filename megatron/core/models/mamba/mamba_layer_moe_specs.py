@@ -2,7 +2,14 @@
 from typing import Optional
 from megatron.core.fusions.fused_bias_dropout import get_bias_dropout_add
 from megatron.core.tensor_parallel.layers import ColumnParallelLinear, RowParallelLinear
-from megatron.core.ssm.mamba_block import MambaStack, MambaMoEStack, MambaStackSubmodules, MambaMoEStackSubmodules
+from megatron.core.ssm.mamba_block import (
+    MambaStack, 
+    MambaMoEStack, 
+    MambaStackSubmodules, 
+    MambaMoEStackSubmodules,
+    MambaMoEStackV2, 
+    MambaMoEStackSubmodulesV2,
+)
 from megatron.core.ssm.mamba_layer import MambaLayer, MambaLayerSubmodules
 from megatron.core.ssm.mamba_mixer import MambaMixer, MambaMixerSubmodules
 from megatron.core.transformer.moe.moe_layer import MoELayer, MoESubmodules
@@ -147,6 +154,16 @@ def get_mamba_moe_stack_spec(config: TransformerConfig, use_transformer_engine: 
         fp8=getattr(config, 'fp8', None),
     )
 
+    attention_moe_layer_spec = base_spec_func(
+        layer_type='attention_moe',
+        num_experts=config.num_moe_experts,
+        qk_layernorm=config.qk_layernorm,
+        multi_latent_attention=config.multi_latent_attention,
+        moe_grouped_gemm=config.moe_grouped_gemm,
+        moe_use_legacy_grouped_gemm=config.moe_use_legacy_grouped_gemm,
+        fp8=getattr(config, 'fp8', None),
+    )
+
     mlp_layer_spec = base_spec_func(
         layer_type='mlp',
         num_experts=None,
@@ -163,12 +180,22 @@ def get_mamba_moe_stack_spec(config: TransformerConfig, use_transformer_engine: 
         fp8=getattr(config, 'fp8', None),
     )
 
+    # return ModuleSpec(
+    #     module=MambaMoEStack,
+    #     submodules=MambaMoEStackSubmodules(
+    #         mamba_layer=mamba_layer_spec,
+    #         attention_layer=attention_layer_spec,
+    #         mlp_layer=mlp_layer_spec,
+    #         moe_layer=moe_layer_spec,
+    #     ),
+    # )
     return ModuleSpec(
-        module=MambaMoEStack,
-        submodules=MambaMoEStackSubmodules(
-            mamba_layer=mamba_layer_spec,
-            attention_layer=attention_layer_spec,
-            mlp_layer=mlp_layer_spec,
-            moe_layer=moe_layer_spec,
-        ),
-    )
+            module=MambaMoEStackV2,
+            submodules=MambaMoEStackSubmodulesV2(
+                mamba_layer=mamba_layer_spec,
+                attention_layer=attention_layer_spec,
+                attention_moe_layer=attention_moe_layer_spec,
+                mlp_layer=mlp_layer_spec,
+                moe_layer=moe_layer_spec,
+            ),
+        )

@@ -15,6 +15,10 @@ from megatron.core.transformer.multi_latent_attention import (
     MLASelfAttention,
     MLASelfAttentionSubmodules,
 )
+from megatron.core.transformer.multi_latent_attention_v2 import (
+    MLASelfAttentionV2,
+    MLASelfAttentionSubmodulesV2,
+)
 from megatron.core.transformer.spec_utils import ModuleSpec
 from megatron.core.transformer.transformer_block import (
     TransformerBlockSubmodules,
@@ -25,6 +29,15 @@ from megatron.core.transformer.transformer_layer import (
     TransformerLayer,
     TransformerLayerSubmodules,
     get_transformer_layer_offset,
+)
+from megatron.core.transformer.transformer_layer_v2 import (
+    TransformerLayerV2,
+    TransformerLayerSubmodulesV2,
+    get_transformer_layer_offset_v2,
+)
+from megatron.core.transformer.knowledge_attention import(
+    KnowledgeAttention,
+    KnoledgeAttentionSubmodules,
 )
 from megatron.core.utils import is_te_min_version
 
@@ -213,9 +226,9 @@ def get_gpt_layer_with_transformer_engine_spec_mamba(
                         ),
                     ),
                     self_attn_bda=get_bias_dropout_add,
-                    pre_mlp_layernorm=IdentityOp,  # 不需要 MLP
-                    mlp=None,
-                    mlp_bda=None,
+                    # pre_mlp_layernorm=IdentityOp,  # 不需要 MLP
+                    # mlp=None,
+                    # mlp_bda=None,
                 ),
             )
         else:
@@ -268,6 +281,59 @@ def get_gpt_layer_with_transformer_engine_spec_mamba(
                 mlp_bda=get_bias_dropout_add,
             ),
         )
+    elif layer_type == "attention_moe":
+        mlp = get_mlp_module_spec(
+            use_te=True,
+            num_experts=num_experts,
+            moe_grouped_gemm=moe_grouped_gemm,
+            moe_use_legacy_grouped_gemm=moe_use_legacy_grouped_gemm
+        )
+        return ModuleSpec(
+                module=TransformerLayerV2,
+                submodules=TransformerLayerSubmodulesV2(
+                    input_layernorm=TENorm,
+                    self_attention=ModuleSpec(
+                        module=MLASelfAttentionV2,
+                        params={"attn_mask_type": AttnMaskType.causal},
+                        submodules=MLASelfAttentionSubmodulesV2(
+                            linear_q_proj=TEColumnParallelLinear,
+                            linear_q_down_proj=TELinear,
+                            linear_q_up_proj=(
+                                TELayerNormColumnParallelLinear
+                                if qk_layernorm
+                                else TEColumnParallelLinear
+                            ),
+                            linear_kv_down_proj=TELinear,
+                            linear_kv_up_proj=(
+                                TELayerNormColumnParallelLinear
+                                if qk_layernorm
+                                else TEColumnParallelLinear
+                            ),
+                            core_attention=TEDotProductAttention,
+                            linear_proj=TERowParallelLinear,
+                            q_layernorm=IdentityOp,
+                            kv_layernorm=IdentityOp,
+                        ),
+                    ),
+                    self_attn_bda=get_bias_dropout_add,
+                    pre_mlp_layernorm=TENorm,
+                    mlp=mlp,
+                    mlp_bda=get_bias_dropout_add,
+                    knowledge_attention=ModuleSpec(
+                        module=KnowledgeAttention,
+                        submodules=KnoledgeAttentionSubmodules(
+                            kn_layernorm=TENorm,
+                            kn_up_proj=TEColumnParallelLinear,
+                            core_attention=TEDotProductAttention,
+                            kn_att_out_proj=TERowParallelLinear,
+                        ),
+                    ),
+                    knowledge_attn_bda=get_bias_dropout_add,
+                    # knowledge_attention=IdentityOp,
+                    # knowledge_attn_bda=IdentityOp,
+
+                ),
+            )
     else:
         raise ValueError(f"Unknown layer type: {layer_type}")
         

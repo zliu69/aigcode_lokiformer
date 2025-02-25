@@ -1247,6 +1247,10 @@ def _add_logging_args(parser):
                        help='Enable world size logging to tensorboard.')
     group.add_argument('--wandb-project', type=str, default='',
                        help='The wandb project name. Ignore wandb by default.')
+    group.add_argument('--wandb-entity', type=str, default='',
+                       help='The wandb experiment entity.')
+    group.add_argument('--wandb-group', type=str, default='',
+                       help='The wandb experiment group.')    
     group.add_argument('--wandb-exp-name', type=str, default='',
                        help='The wandb experiment name.')
     group.add_argument('--wandb-save-dir', type=str, default='',
@@ -2292,6 +2296,36 @@ def _add_moe_args(parser):
                        'Upcycling is implemented on the top of distributed checkpointing, so it supports parallel modes different from the dense model.')
     group.add_argument('--moe-permute-fusion', action='store_true',
                        help='Fuse token rearrangement ops during token dispatching.')
+    
+    group.add_argument('--num-shared-experts', type=int, default=1,
+                       help='Number of share experts.')
+
+    # Conv att
+    group.add_argument('--input-conv-freq', type=int, default=None,
+                       help='Frequency of 1d convolution to use on input.')
+    group.add_argument('--input-conv-init', type=float, default=None,
+                       help='1d convolution init param.')
+    group.add_argument('--use-conv-bias', type=bool, default=False,
+                       help='Enable convolution bias.')
+    group.add_argument('--conv-attention-kernel-size', type=int, default=2,
+                       help='Number of convolution step.')
+    group.add_argument('--use-kv-compressed-in-routing', action='store_true',
+                       help='Enable kv compressed for router, only support for mla self attention.')
+    
+    # Knowledge block
+    group.add_argument('--use-knowledge-block', action='store_true',
+                       help='Enable knowledge block.')
+    group.add_argument('--knowledge-block-freq', type=int, default=4,
+                       help='Frequency of knowledge block to use on input.')
+    group.add_argument('--knowledge-block-fields-num', type=int, default=128,
+                       help='Knowledge block attention fields num.')
+    group.add_argument('--knowledge-block-heads-num', type=int, default=32,
+                       help='Knowledge block attention heads num.')
+    group.add_argument('--knowledge-block-heads-dim', type=int, default=128,
+                       help='Knowledge block attention heads dimension.')
+    
+    group.add_argument('--hybrid-mlp-moe', action='store_true',
+                       help='Enable hybrid mlp & moe in hybrid mamba.')
 
     return parser
 
