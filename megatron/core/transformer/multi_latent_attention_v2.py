@@ -232,9 +232,11 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
                 parallel_mode="duplicated",
                 config=self.config,
                 init_method=self.config.init_method,
+                # gather_output=False,
                 bias=False,
                 skip_bias_add=False,
                 skip_weight_param_allocation=False,
+                # is_expert=False,
             )
 
             self.linear_q_up_proj = build_module(
@@ -256,9 +258,11 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
             parallel_mode="duplicated",
             config=self.config,
             init_method=self.config.init_method,
+            # gather_output=False,
             bias=False,
             skip_bias_add=False,
             skip_weight_param_allocation=False,
+            # is_expert=False,
         )
 
         self.linear_kv_up_proj = build_module(

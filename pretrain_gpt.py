@@ -39,6 +39,38 @@ from megatron.core.models.gpt.gpt_layer_specs import (
 
 stimer = StragglerDetector()
 
+# test print params
+def count_parameters_in_layer(model, layer_name):
+    num_params = 0
+    for name, param in model.named_parameters():
+        if layer_name in name:
+            num_params += param.numel()
+            # print_rank_0(f" - {name}: {param.numel()}")
+    return num_params
+
+def print_total_parameters(model):
+    """打印模型的总参数量"""
+    print_rank_0("############## test model parameters count #####")
+    total_params = 0
+    for p in model.parameters():
+        if p.requires_grad:
+            # print_rank_0(f"p: {p}")
+            total_params += p.numel()
+    # total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print_rank_0(f"Total parameters v2 test: {total_params:,d}")
+
+def print_total_parameters_all(model):
+    """打印模型的总参数量"""
+    total_params = sum(p.numel() for p in model.parameters())
+    print_rank_0(f"Total parameters v3 test: {total_params:,d}")
+
+def print_total_parameters_another(model):
+    """打印模型的总参数量"""
+    params = (np for np in model.named_parameters())
+    params = sum(p.numel() for _, p in params)
+    print_rank_0(f"Total parameters v4 test: {params:,d}")
+    
+
 def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megatron.legacy.model.GPTModel]:
     """Builds the model.
 
@@ -127,6 +159,21 @@ def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megat
                 rotary_base=args.rotary_base,
                 rope_scaling=args.use_rope_scaling
             )
+        
+        total_params = 0
+        print_rank_0(f" == model arch: {model}")
+        print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
+        for l in range(model.decoder.num_layers_per_pipeline_rank):
+            layer_params = count_parameters_in_layer(model, f'decoder.layers.{l}.')
+            total_params += layer_params
+            print_rank_0(f" == params layer {l}: {layer_params}")
+        # convert to billion
+        total_params_in_billions = total_params / 1000000000
+        print_rank_0(f" == Total decoder parameters: {total_params_in_billions:.4f}B") # 0.38b
+        print_total_parameters(model)
+        print_total_parameters_all(model)
+        print_total_parameters_another(model)
+
 
     return model
 

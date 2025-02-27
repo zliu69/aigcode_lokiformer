@@ -39,8 +39,8 @@ class SharedExpertMLP(MLP):
         config.ffn_hidden_size = config.moe_shared_expert_intermediate_size
         super().__init__(config=config, submodules=submodules)
 
-        self.use_shared_expert_gate = gate
-        # self.use_shared_expert_gate = True
+        # self.use_shared_expert_gate = gate
+        self.use_shared_expert_gate = True
         print("### SharedExpertMLP use_shared_expert_gate: {}\n".format(self.use_shared_expert_gate))
         if self.use_shared_expert_gate:
             # TODO: Add support for GPU initialization, which requires updating the golden values.

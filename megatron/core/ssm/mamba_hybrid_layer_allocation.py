@@ -19,7 +19,9 @@ class Symbols:
     ATTENTION = '*'
     MLP = '-'
     MOE = '#'
-    VALID = {MAMBA, ATTENTION, MLP, MOE}
+    MAMBA_MOE = "M#"
+    TRANSFORMER_MOE = "*#"
+    VALID = {MAMBA, ATTENTION, MLP, MOE, MAMBA_MOE, TRANSFORMER_MOE}
 
 
 def _allocate_auto(

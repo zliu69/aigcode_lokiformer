@@ -1,0 +1,3 @@
+dt=`date +%Y%m%d.%H%M`
+logfile=./nohup_logs/${1}.${dt}.log
+`nohup bash ${1}.sh > ${logfile} 2>&1 &`

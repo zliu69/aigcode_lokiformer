@@ -45,7 +45,7 @@ class BaseMoELayer(MegatronModule, ABC):
         local_expert_indices_offset = (
             parallel_state.get_expert_model_parallel_rank() * self.num_local_experts
         )
-
+        print("### self.num_local_experts: {}\n".format(self.num_local_experts))
         self.use_shared_expert = self.config.moe_shared_expert_intermediate_size is not None
         self.shared_expert_overlap = self.config.moe_shared_expert_overlap
 
