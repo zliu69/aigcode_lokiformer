@@ -277,6 +277,8 @@ def pretrain(
     """
 
     # Initalize and get arguments, timers, and Tensorboard writer.
+    # Init wandb writer
+    # validates args here
     initialize_megatron(
         extra_args_provider=extra_args_provider,
         args_defaults=args_defaults,
@@ -354,6 +356,7 @@ def pretrain(
     # Model, optimizer, and learning rate.
     timers('model-and-optimizer-setup', log_level=0).start(barrier=True)
     app_metrics['app_build_optimizer_start_time'] = one_logger_utils.get_timestamp_in_ms()
+    # call model provider her -- moe setting ready
     model, optimizer, opt_param_scheduler = setup_model_and_optimizer(
         model_provider, model_type, checkpointing_context=checkpointing_context)
 
@@ -362,6 +365,7 @@ def pretrain(
                    'scheduler are built')
     app_metrics['app_build_optimizer_finish_time'] = one_logger_utils.get_timestamp_in_ms()
     config = get_model_config(model[0])
+    # print_rank_0(f"######### config in pretrain func: {config}")
 
     # Data stuff.
     app_metrics['app_build_dataiters_start_time'] = one_logger_utils.get_timestamp_in_ms()
@@ -586,7 +590,7 @@ def get_model(model_provider_func, model_type=ModelType.encoder_or_decoder, wrap
                     )
                 else:
                     fp8_meta.amax_history[0][fp8_meta_index] = 0
-
+    print(model)
     if wrap_with_ddp:
         if getattr(args, "use_torch_fsdp2", False):
             assert HAVE_FSDP2, "Torch FSDP2 requires torch>=2.4.0"
@@ -595,7 +599,11 @@ def get_model(model_provider_func, model_type=ModelType.encoder_or_decoder, wrap
             DP = DDP
 
         config = get_model_config(model[0])
-
+        
+        # MS-AMP
+        if args.msamp == True:
+            config.msamp = True
+            
         kwargs = {}
         for f in dataclasses.fields(DistributedDataParallelConfig):
             if hasattr(args, f.name):
@@ -610,7 +618,11 @@ def get_model(model_provider_func, model_type=ModelType.encoder_or_decoder, wrap
         kwargs['bucket_size'] = args.ddp_bucket_size
         kwargs['average_in_collective'] = args.ddp_average_in_collective
         ddp_config = DistributedDataParallelConfig(**kwargs)
-
+        
+        # MS-AMP
+        if args.msamp == True:
+            ddp_config.msamp = True
+            
         overlap_param_gather_with_optimizer_step = getattr(args, 'overlap_param_gather_with_optimizer_step', False)
         model = [DP(config=config,
                      ddp_config=ddp_config,
@@ -703,6 +715,11 @@ def setup_model_and_optimizer(model_provider_func,
         if hasattr(args, f.name):
             kwargs[f.name] = getattr(args, f.name)
     config = OptimizerConfig(**kwargs)
+    
+    # MS-AMP
+    if args.msamp == True:
+        config.msamp = True
+        
     config.timers = timers
     optimizer = get_megatron_optimizer(config, model, no_wd_decay_cond,
                                        scale_lr_cond, lr_mult)
@@ -1085,11 +1102,17 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
             elapsed_time_per_iteration * 1000.0)
         if args.log_throughput:
             log_string += f' throughput per GPU (TFLOP/s/GPU): {throughput:.1f} |'
+             # Calculate tokens per second
+             # check if it need to devide args.world_size
+            tokens_per_second_per_device = batch_size * args.seq_length / (elapsed_time_per_iteration * args.world_size)
             if args.log_timers_to_tensorboard:
                 if writer:
                     writer.add_scalar('throughput', throughput, iteration)
+                    writer.add_scalar('throughput/device/tokens_per_second', tokens_per_second_per_device, iteration)
                 if wandb_writer:
                     wandb_writer.log({'throughput': throughput}, iteration)
+                    wandb_writer.log({'throughput/device/tokens_per_second': tokens_per_second_per_device}, iteration)
+        assert learning_rate is not None
         # Decoupled_learning_rate should be not None only on first and last pipeline stage.
         log_string += f' learning rate: {learning_rate:.6E} |'
         if args.decoupled_lr is not None and (mpu.is_pipeline_first_stage(ignore_virtual=True) or
@@ -1106,6 +1129,8 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
                       float(max(1, total_loss_dict[advanced_iters_key]))
                 if avg > 0.0:
                     log_string += ' {}: {:.6E} |'.format(key, avg)
+                if wandb_writer:
+                    wandb_writer.log({key: avg}, iteration)
                 total_loss_dict[key] = torch.tensor([0.0], dtype=torch.float, device='cuda')
         log_string += f' loss scale: {loss_scale:.1f} |'
         if grad_norm is not None:

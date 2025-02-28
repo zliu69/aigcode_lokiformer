@@ -9,6 +9,7 @@ from logging import getLogger
 from typing import Callable, Dict, List, Optional, Tuple
 
 import torch
+import torch.distributed
 
 HAVE_APEX_OR_TE = True
 try:
@@ -1813,7 +1814,11 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                         # the optimizer read gradients from ".decoupled_grad" instead of ".grad").
                         shard_main_param.decoupled_grad = shard_model_grad
                     else:
-                        shard_main_param.grad = shard_model_grad.float()
+                        # MS-AMP
+                        if is_float8tensor(model_param) and self.config.msamp == True:
+                            shard_main_param.grad = shard_model_grad.dequantize().float()
+                        else:
+                            shard_main_param.grad = shard_model_grad.float()
 
         # Copy model groups to shard groups.
         if self.config.use_precision_aware_optimizer:

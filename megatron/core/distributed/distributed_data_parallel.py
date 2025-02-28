@@ -4,6 +4,7 @@ import logging
 from contextlib import contextmanager
 
 import torch
+import torch.distributed
 
 from .. import parallel_state
 from ..config_logger import has_config_logger_enabled, log_config_to_disk
@@ -13,6 +14,10 @@ from ..utils import is_float8tensor, log_single_rank
 from .data_parallel_base import _BaseDataParallel
 from .distributed_data_parallel_config import DistributedDataParallelConfig
 from .param_and_grad_buffer import _ParamAndGradBuffer, partition_buckets
+
+# MS-AMP
+import msamp_arithmetic
+from transformer_engine_torch import DType
 
 logger = logging.getLogger(__name__)
 
@@ -120,8 +125,14 @@ class DistributedDataParallel(_BaseDataParallel):
                     # it is necessary to use torch.uint8, not the "fake" dtype got from
                     # "param.dtype".
                     param_dtype = torch.uint8
-                grad_dtype = torch.float if self.ddp_config.grad_reduce_in_fp32 else param.dtype
-
+                    # MS-AMP
+                    if config.msamp:
+                        grad_dtype = torch.uint8
+                    else:
+                        grad_dtype = torch.float if self.ddp_config.grad_reduce_in_fp32 else param.dtype
+                else:
+                    grad_dtype = torch.float if self.ddp_config.grad_reduce_in_fp32 else param.dtype
+                 
                 params = param_and_grad_dtype_to_params.get((param_dtype, grad_dtype), [])
                 params.append(param)
                 param_and_grad_dtype_to_params[(param_dtype, grad_dtype)] = params
@@ -379,7 +390,18 @@ class DistributedDataParallel(_BaseDataParallel):
                 if param.grad is not None and (
                     not param.grad_added_to_main_grad or getattr(param, 'zero_out_wgrad', False)
                 ):
-                    param.main_grad.add_(param.grad.data)
+                    #MS-AMP
+                    if is_float8tensor(param) and self.config.msamp == True:
+                        msamp_arithmetic.add_to_fp8(
+                            param.main_grad._data, 
+                            param.main_grad._fp8_meta.scale, 
+                            param.main_grad._scale_inv, 
+                            param.main_grad._fp8_meta.amax_history[0], 
+                            param.grad, 
+                            param.main_grad._fp8_dtype == DType.kFloat8E4M3
+                        )
+                    else:
+                        param.main_grad.add_(param.grad.data)
                 param.grad = None
 
                 if self.ddp_config.overlap_grad_reduce:

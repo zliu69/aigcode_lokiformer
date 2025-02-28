@@ -254,6 +254,9 @@ class TransformerConfig(ModelParallelConfig):
     tp_only_amax_red: bool = False
     """When set to True, reduce the FP8 AMAX only in the TP or TP-CP domain"""
 
+    # MS-AMP
+    msamp: bool = False
+    
     ####################
     # MoE related
     ####################

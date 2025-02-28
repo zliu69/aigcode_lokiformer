@@ -58,7 +58,9 @@ def parse_args(extra_args_provider=None, ignore_unknown_args=False):
     parser = _add_ft_package_args(parser)
     parser = _add_config_logger_args(parser)
     parser = _add_rerun_machine_args(parser)
-
+    # MS-AMP
+    parser = _add_msamp_args(parser)
+    
     # Custom arguments.
     if extra_args_provider is not None:
         parser = extra_args_provider(parser)
@@ -219,6 +221,13 @@ def validate_args(args, defaults={}):
     encoder_model_size = args.encoder_tensor_model_parallel_size * args.encoder_pipeline_model_parallel_size * args.context_parallel_size
     decoder_model_size = args.tensor_model_parallel_size * args.pipeline_model_parallel_size * args.context_parallel_size
     total_model_size = encoder_model_size + decoder_model_size
+    print("################### parallel training setting ##############")
+    print("args.encoder_tensor_model_parallel_size", args.encoder_tensor_model_parallel_size)
+    print("args.encoder_pipeline_model_parallel_size", args.encoder_pipeline_model_parallel_size)
+    print("args.context_parallel_size", args.context_parallel_size)
+    print("args.tensor_model_parallel_size", args.tensor_model_parallel_size)
+    print("args.pipeline_model_parallel_size", args.pipeline_model_parallel_size)
+    print("total_model_size", total_model_size)
 
     # Total model size.
     assert args.world_size % total_model_size == 0, (
@@ -2349,4 +2358,11 @@ def _add_experimental_args(parser):
                        help='Dtype of exp_avg when enabling precision-aware-optimizer')
     group.add_argument('--exp-avg-sq-dtype', default='fp32', choices=['fp32', 'fp16', 'fp8'],
                        help='Dtype of exp_avg_sq when enabling precision-aware-optimizer')
+    return parser
+
+# MS-AMP
+def _add_msamp_args(parser):
+    group = parser.add_argument_group(title="msamp")
+    group.add_argument('--msamp', action='store_true', default=False,
+                       help='whether to enable msamp')
     return parser

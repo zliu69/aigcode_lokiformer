@@ -9,11 +9,26 @@ from typing import Dict, List, Optional
 
 import torch
 from torch.distributed import _coalescing_manager
+import torch.distributed
 
 from megatron.core.rerun_state_machine import get_rerun_state_machine
 
 from ..utils import is_float8tensor, is_torch_min_version, log_on_each_pipeline_stage
 from .distributed_data_parallel_config import DistributedDataParallelConfig
+
+import transformer_engine_torch as tex
+from transformer_engine_torch import FP8TensorMeta
+try:
+    from transformer_engine.pytorch.float8_tensor import Float8Tensor
+
+    HAVE_TE_FLOAT8TENSOR = True
+except (ImportError, ModuleNotFoundError):
+    # Float8Tensor not found
+    pass
+
+import ctypes
+msamp_lib_path = '/usr/local/lib/libmsamp_dist.so'
+msamp_lib = ctypes.cdll.LoadLibrary(msamp_lib_path)
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +172,9 @@ class _ParamAndGradBucketGroup:
         """
         rerun_state_machine = get_rerun_state_machine()
         for i in range(len(self.buckets)):
+            # MS-AMP
+            if self.buckets[i].grad_data.dtype == torch.uint8:
+                continue
             grad_norm = self.buckets[i].grad_data.norm(p=2)
             # check for NaN, Inf and unexpectedly large grads
             if check_for_nan_or_inf:
@@ -288,9 +306,17 @@ class _ParamAndGradBucketGroup:
         # gradient_scaling_factor already takes into account whether we are computing
         # an average or sum in the data-parallel collective.
         for bucket in self.buckets:
-            if bucket.gradient_scaling_factor != 1.0:
+            if bucket.gradient_scaling_factor != 1.0 and bucket.grad_data.dtype != torch.uint8:
                 bucket.grad_data *= bucket.gradient_scaling_factor
-
+                    
+        #MSAMP
+        scales_inv = []
+        for bucket in self.buckets:
+            if bucket.gradient_scaling_factor != 1.0 and bucket.grad_data.dtype == torch.uint8:
+                    for param in bucket.params_list:
+                        param.main_grad._scale_inv *= bucket.gradient_scaling_factor
+                        scales_inv.append(param.main_grad._scale_inv)
+                    
         # Decide reduce_op.
         reduce_op = torch.distributed.ReduceOp.SUM
         if self.ddp_config.average_in_collective:
@@ -335,18 +361,35 @@ class _ParamAndGradBucketGroup:
                     local_data_view = shard_buffer(
                         bucket.grad_data, self.intra_distributed_optimizer_instance_size
                     )[self.intra_distributed_optimizer_instance_rank]
-                    dist_reduce_scatter_func(
-                        local_data_view,
-                        bucket.grad_data,
-                        op=reduce_op,
-                        group=communication_group,
-                        async_op=async_op,
-                    )
+                    if bucket.grad_data.dtype != torch.uint8:
+                        dist_reduce_scatter_func(
+                            local_data_view,
+                            bucket.grad_data,
+                            op=reduce_op,
+                            group=communication_group,
+                            async_op=async_op,
+                        )
+                    else:
+                        # MS-AMP
+                        msamp_lib.enable_fp8_e4m3()
+                        torch.distributed.all_reduce(bucket.grad_data, op=reduce_op, async_op=async_op)
+                        msamp_lib.disable_fp8()
+                        
                 else:
                     torch.distributed.all_reduce(
                         bucket.grad_data, op=reduce_op, group=communication_group, async_op=async_op
                     )
 
+        # MS-AMP
+        scales_inv = torch.stack(scales_inv)
+        torch.distributed.all_reduce(scales_inv, op=torch.distributed.ReduceOp.MAX, group=communication_group)
+        num = 0
+        for bucket in self.buckets:
+            if bucket.gradient_scaling_factor != 1.0 and bucket.grad_data.dtype == torch.uint8:
+                    for param in bucket.params_list:
+                        param.main_grad._scale_inv.copy_(scales_inv[num])
+                        num += 1
+                    
         # With multiple DistOpt instances, we need to all-reduce across instances.
         if (
             self.ddp_config.use_distributed_optimizer
@@ -635,9 +678,25 @@ class _ParamAndGradBuffer:
                 param.data.detach().copy_(old_param_data)
                 del old_param_data
 
-            param.main_grad = self._get(
-                param.data.shape, param_start_index, buffer_type=BufferType.GRAD
-            )
+            if is_float8tensor(param) and ddp_config.msamp == True:
+                # MS-AMP
+                meta = FP8TensorMeta()
+                meta.scale = torch.ones(1, dtype=torch.float32, device="cuda")
+                meta.scale_inv = torch.ones(1, dtype=torch.float32, device="cuda")
+                meta.amax_history = torch.zeros(1, 1, dtype=torch.float32, device="cuda")
+                param.main_grad = Float8Tensor(
+                    dtype=torch.float if self.ddp_config.grad_reduce_in_fp32 else param.dtype,
+                    data=self._get(param.data.shape, param_start_index, buffer_type=BufferType.GRAD),
+                    fp8_meta=meta,
+                    fp8_meta_index=1,
+                    fp8_meta_forward=False,
+                    fp8_dtype=tex.DType.kFloat8E4M3,
+                    fp8_scale_inv=torch.full([1], 1)
+                )
+            else:
+                param.main_grad = self._get(
+                    param.data.shape, param_start_index, buffer_type=BufferType.GRAD
+                )
             if bucket_id != cur_bucket_id:
                 bucket_end_index = _pad_end_of_bucket_if_needed(param_start_index)
                 self.buckets.append(

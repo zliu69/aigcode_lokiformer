@@ -50,3 +50,6 @@ class DistributedDataParallelConfig:
     fp8_param_gather: bool = False
     """If true, keep the compute param in fp8 (do not use any other intermediate dtype) and
        perform the param all-gather in fp8."""
+       
+    # MS-AMP
+    msamp: bool = False

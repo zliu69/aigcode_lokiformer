@@ -9,7 +9,8 @@ import torch
 @dataclass
 class OptimizerConfig:
     """Configuration for optimizer."""
-
+    # MS-AMP
+    msamp: bool = False
     ##############
     # General
     ##############
