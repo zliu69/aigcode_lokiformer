@@ -99,9 +99,16 @@ class MambaMOELayer(MegatronModule):
     def forward(
         self,
         hidden_states: Tensor,
-        attention_mask: Tensor,  # Not used in MambaLayer
+        attention_mask=None,
+        context=None,
+        context_mask=None,
+        rotary_pos_emb=None,
+        rotary_pos_cos=None,
+        rotary_pos_sin=None,
+        attention_bias=None,
         inference_params=None,
-        rotary_pos_emb: Tensor = None,  # Not used in MambaLayer
+        packed_seq_params=None,
+        sequence_len_offset=None,
     ):
         """
         Perform a forward pass through the Mamba layer.
@@ -158,7 +165,7 @@ class MambaMOELayer(MegatronModule):
                 mlp_output_with_bias, residual, self.hidden_dropout
             )
 
-        return hidden_states
+        return hidden_states, context
 
     def allocate_inference_cache(self, batch_size, max_seqlen, dtype=None):
         """Allocate the inference cache."""

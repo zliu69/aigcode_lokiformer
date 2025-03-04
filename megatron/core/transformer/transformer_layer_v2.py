@@ -268,7 +268,13 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
         self.hidden_dropout = config.hidden_dropout if hidden_dropout is None else hidden_dropout
 
         # [Module 0: Input Conv] Optional Conv on the input data
-        if self.config.input_conv_freq and self.layer_number % self.config.input_conv_freq == 0:
+        if (self.config.input_conv_freq 
+            and (
+                    (self.layer_number > self.config.input_conv_start_layer_idx
+                    and (self.layer_number - self.config.input_conv_start_layer_idx) % self.config.input_conv_freq == 0)
+                or (self.layer_number == self.config.input_conv_start_layer_idx)
+                )
+            ):
             with tensor_parallel.get_cuda_rng_tracker().fork():
                 self.conv1d = torch.nn.Conv1d(
                     # in_channels=conv_dim,
@@ -324,7 +330,15 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
         )
 
         # [Module 2.5: KnowledgeAttention]
-        if self.config.use_knowledge_block and self.config.knowledge_block_freq and self.layer_number % self.config.knowledge_block_freq == 0:
+        if (self.config.use_knowledge_block and self.config.knowledge_block_freq 
+            and 
+            (
+                (self.layer_number > self.config.knowledge_block_start_layer_idx 
+                    and (self.layer_number - self.config.knowledge_block_start_layer_idx) % self.config.knowledge_block_freq == 0)
+                or 
+                (self.layer_number == self.config.input_conv_start_layer_idx)
+            )
+        ):
             self.knowledge_attention = build_module(
                 submodules.knowledge_attention,
                 config=config,
@@ -458,7 +472,16 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
 
         # Self attention.
         if isinstance(self.self_attention, MLASelfAttentionV2):
-            if self.config.knowledge_block_freq is not None and self.knowledge_attention is not None and self.layer_number % self.config.knowledge_block_freq == 0:
+            if (self.config.knowledge_block_freq is not None 
+                and self.knowledge_attention is not None 
+                # and (
+                #         (
+                #             (self.layer_number - self.config.knowledge_block_start_layer_idx) % self.config.knowledge_block_freq == 0
+                #         )
+                #         or 
+                #             (self.layer_number == self.config.knowledge_block_start_layer_idx) 
+                #         )
+                ):
                 attention_output_with_bias, kv_compressed = self.self_attention(
                     input_layernorm_output,
                     attention_mask=attention_mask,

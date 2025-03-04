@@ -390,6 +390,9 @@ class TransformerConfig(ModelParallelConfig):
     input_conv_freq: int = None
     """Frequency of 1d convolution to use on input."""
 
+    input_conv_start_layer_idx: int = 0
+    """Start layer idx of 1d convolutional attention to use on input."""
+
     input_conv_init: float = None
     """1d convolution init param."""
 
@@ -407,6 +410,9 @@ class TransformerConfig(ModelParallelConfig):
 
     knowledge_block_freq: int = None
     """Frequency of knowledge block to use on input."""
+
+    knowledge_block_start_layer_idx: int = 0
+    """Start layer idx of knowledge block to use on input."""
 
     knowledge_block_fields_num: int = None
     """Knowledge block attention fields num."""

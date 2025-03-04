@@ -140,6 +140,7 @@ class GPTDataset(MegatronDataset):
         Returns:
             IndexedDataset: The underlying IndexedDataset
         """
+        # print("### build_low_level_dataset is_s3_path {}: {}\n".format(dataset_path, is_s3_path(dataset_path)))
         if is_s3_path(dataset_path):
             return IndexedDataset(
                 dataset_path,

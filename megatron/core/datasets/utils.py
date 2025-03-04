@@ -87,5 +87,6 @@ def get_blend_from_list(
             raw_prefix_per_dataset = blend
 
     prefix_per_dataset = [rppd.strip() for rppd in raw_prefix_per_dataset]
-
+    print_rank_0(f"############# prefix_per_dataset: {prefix_per_dataset}")
+    print_rank_0(f"############# weight_per_dataset: {weight_per_dataset}")
     return prefix_per_dataset, weight_per_dataset

@@ -2303,6 +2303,8 @@ def _add_moe_args(parser):
     # Conv att
     group.add_argument('--input-conv-freq', type=int, default=None,
                        help='Frequency of 1d convolution to use on input.')
+    group.add_argument('--input-conv-start-layer-idx', type=int, default=0,
+                       help='Start layer idx of 1d convolutional attention to use on input.')
     group.add_argument('--input-conv-init', type=float, default=None,
                        help='1d convolution init param.')
     group.add_argument('--use-conv-bias', type=bool, default=False,
@@ -2317,6 +2319,8 @@ def _add_moe_args(parser):
                        help='Enable knowledge block.')
     group.add_argument('--knowledge-block-freq', type=int, default=4,
                        help='Frequency of knowledge block to use on input.')
+    group.add_argument('--knowledge-block-start-layer-idx', type=int, default=0,
+                       help='Start layer idx of knowledge block to use on input.')
     group.add_argument('--knowledge-block-fields-num', type=int, default=128,
                        help='Knowledge block attention fields num.')
     group.add_argument('--knowledge-block-heads-num', type=int, default=32,

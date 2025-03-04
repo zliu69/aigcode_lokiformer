@@ -558,6 +558,7 @@ class IndexedDataset(torch.utils.data.Dataset):
         """
         idx_path = get_idx_path(path_prefix)
         bin_path = get_bin_path(path_prefix)
+        # print("### IndexedDataset idx_path: {}\n bin_path: {}\n".format(idx_path, bin_path))
         if s3_config is None:
             assert os.path.exists(idx_path) and os.path.exists(
                 bin_path

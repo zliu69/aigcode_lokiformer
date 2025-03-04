@@ -52,7 +52,7 @@ class BlendedMegatronDatasetBuilder(object):
         self.sizes = sizes
         self.is_built_on_rank = is_built_on_rank
         self.config = config
-
+        # print("### BlendedMegatronDatasetBuilder self.cls: {}\n".format(self.cls))
         log_single_rank(
             logger,
             logging.INFO,
@@ -222,7 +222,7 @@ class BlendedMegatronDatasetBuilder(object):
             megatron_datasets = self._build_megatron_datasets_parallel(
                 prefixes, split, sizes_per_dataset_buffer
             )
-
+            # print("### megatron_datasets: {}\n".format(megatron_datasets))
             # Build the top-level datasets
             blended_datasets = [None] * len(Split)
             for i in range(len(Split)):
@@ -355,7 +355,7 @@ class BlendedMegatronDatasetBuilder(object):
             List[List[Optional[MegatronDataset]]]: For each split, have a list of
             MegatronDataset per prefix
         """
-
+        # print("### _build_megatron_datasets_parallel split: {}\n sizes_per_dataset: {}\n".format(split, sizes_per_dataset))
         # Helper function to wrap the threading logic
         def _threading_helper(
             megatron_datasets: List[List[Optional[MegatronDataset]]],
@@ -367,6 +367,7 @@ class BlendedMegatronDatasetBuilder(object):
             with ThreadPoolExecutor(max_workers=num_workers) as executor:
                 all_futures = []
                 for i in range(len(prefixes)):
+                    # print("### _threading_helper prefixes: {}\n".format(prefixes[i]))
                     all_futures.append(
                         executor.submit(
                             self._build_megatron_dataset_splits,
@@ -401,7 +402,7 @@ class BlendedMegatronDatasetBuilder(object):
                 _threading_helper(
                     megatron_datasets, num_workers, prefixes, split, sizes_per_dataset
                 )
-
+                # print("### megatron_datasets rank0: {}\n".format(megatron_datasets))
             torch.distributed.barrier()
 
             # Then, build on other ranks; guaranteed to be data_cache hit
@@ -452,9 +453,10 @@ class BlendedMegatronDatasetBuilder(object):
 
         # Build the low level dataset
         low_level_dataset = self.cls.build_low_level_dataset(dataset_path, self.config)
-
+        # print("### _build_megatron_dataset_splits low_level_dataset: {}\n".format(low_level_dataset))
         # Build the split indices for the low level dataset
         num_elements = self.cls.numel_low_level_dataset(low_level_dataset)
+        # print("### _build_megatron_dataset_splits num_elements: {}\n".format(num_elements))
         split_indices = []
         for i, _ in enumerate(Split):
             if split[i] is not None:
@@ -463,7 +465,7 @@ class BlendedMegatronDatasetBuilder(object):
                 split_indices.append(numpy.arange(start=beg, stop=end, step=1, dtype=numpy.int32))
             else:
                 split_indices.append(None)
-
+        # print("### _build_megatron_dataset_splits split_indices: {}\n".format(split_indices))
         # Build the mid level dataset
         mid_level_datasets = []
         for i, _split in enumerate(Split):
@@ -483,7 +485,7 @@ class BlendedMegatronDatasetBuilder(object):
                         self.config,
                     )
                 )
-
+        # print("### _build_megatron_dataset_splits mid_level_datasets: {}\n".format(mid_level_datasets))
         return mid_level_datasets
 
     @staticmethod

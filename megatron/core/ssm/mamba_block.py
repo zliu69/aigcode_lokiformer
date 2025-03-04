@@ -6,6 +6,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import math
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 from typing import Union
@@ -13,10 +14,10 @@ from typing import Union
 from torch import Tensor, nn
 from megatron.training import print_rank_0
 
-from megatron.core import parallel_state
+from megatron.core import InferenceParams, parallel_state, tensor_parallel
 from megatron.core.dist_checkpointing.mapping import ShardedStateDict
 from megatron.core.dist_checkpointing.utils import replace_prefix_for_sharding
-from megatron.core.extensions.transformer_engine import TENorm
+# from megatron.core.extensions.transformer_engine import TENorm
 from megatron.core.ssm.mamba_hybrid_layer_allocation import Symbols as LayerSymbols
 from megatron.core.ssm.mamba_hybrid_layer_allocation import allocate_layers, allocate_layers_moe
 from megatron.core.tensor_parallel import get_cuda_rng_tracker
@@ -26,6 +27,32 @@ from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.transformer.utils import sharded_state_dict_default
 from megatron.core.utils import make_viewless_tensor
+from megatron.core.packed_seq_params import PackedSeqParams
+from megatron.core.fusions.fused_layer_norm import FusedLayerNorm
+
+try:
+    from megatron.core.extensions.transformer_engine import (
+        TEDelayedScaling,
+        TENorm,
+        get_cpu_offload_context,
+        te_checkpoint,
+    )
+
+    HAVE_TE = True
+    LayerNormImpl = TENorm
+except ImportError:
+    HAVE_TE = False
+    get_cpu_offload_context = None
+
+    try:
+        import apex  # pylint: disable=unused-import
+
+        LayerNormImpl = FusedLayerNorm
+
+    except ImportError:
+        from megatron.core.transformer.torch_norm import WrappedTorchNorm
+
+        LayerNormImpl = WrappedTorchNorm
 
 
 
@@ -896,12 +923,116 @@ class MambaMoEStackV3(MegatronModule):
         forward_step_func"""
         self.input_tensor = input_tensor
 
+    def _get_layer(self, layer_number: int):
+        return self.layers[layer_number]
+
+    def _checkpointed_forward(
+        self,
+        hidden_states: Tensor,
+        attention_mask: Tensor,
+        context: Tensor,
+        context_mask: Tensor,
+        rotary_pos_emb: Tensor,
+        attention_bias: Tensor,
+        packed_seq_params: PackedSeqParams,
+    ):
+        """Forward method with activation checkpointing."""
+
+        def custom(start: int, end: int):
+            def custom_forward(
+                hidden_states, attention_mask, context, context_mask, rotary_pos_emb
+            ):
+                for index in range(start, end):
+                    layer = self._get_layer(index)
+                    hidden_states, context = layer(
+                        hidden_states=hidden_states,
+                        attention_mask=attention_mask,
+                        context=context,
+                        context_mask=context_mask,
+                        rotary_pos_emb=rotary_pos_emb,
+                        attention_bias=attention_bias,
+                        inference_params=None,
+                        packed_seq_params=packed_seq_params,
+                    )
+                return hidden_states, context
+
+            return custom_forward
+
+        def checkpoint_handler(forward_func):
+            """Determines whether to use the `te_checkpoint` or `tensor_parallel.checkpoint`"""
+            if self.config.fp8:
+                return te_checkpoint(
+                    forward_func,
+                    self.config.distribute_saved_activations,
+                    tensor_parallel.random.get_cuda_rng_tracker,
+                    parallel_state.get_tensor_model_parallel_group(),
+                    hidden_states,
+                    attention_mask,
+                    context,
+                    context_mask,
+                    rotary_pos_emb,
+                )
+            else:
+                return tensor_parallel.checkpoint(
+                    forward_func,
+                    self.config.distribute_saved_activations,
+                    hidden_states,
+                    attention_mask,
+                    context,
+                    context_mask,
+                    rotary_pos_emb,
+                )
+
+        if self.config.recompute_method == 'uniform':
+            # Uniformly divide the total number of Transformer layers and checkpoint
+            # the input activation of each divided chunk.
+            # A method to further reduce memory usage reducing checkpoints.
+            layer_idx = 0
+            while layer_idx < self.num_layers_per_pipeline_rank:
+                hidden_states, context = checkpoint_handler(
+                    custom(layer_idx, layer_idx + self.config.recompute_num_layers)
+                )
+
+                layer_idx += self.config.recompute_num_layers
+
+        elif self.config.recompute_method == 'block':
+            # Checkpoint the input activation of only a set number of individual
+            # Transformer layers and skip the rest.
+            # A method fully use the device memory removing redundant re-computation.
+            recompute_skip_num_layers = 0
+            for layer_idx in range(self.num_layers_per_pipeline_rank):
+                # Skip recomputation when input grad computation is not needed.
+                # Need to have at least one input tensor with gradient computation
+                # for re-enterant autograd engine.
+                if self.config.fp8 and not hidden_states.requires_grad:
+                    recompute_skip_num_layers += 1
+                if (
+                    layer_idx >= recompute_skip_num_layers
+                    and layer_idx < self.config.recompute_num_layers + recompute_skip_num_layers
+                ):
+                    hidden_states, context = checkpoint_handler(custom(layer_idx, layer_idx + 1))
+                else:
+                    hidden_states, context = custom(layer_idx, layer_idx + 1)(
+                        hidden_states, attention_mask, context, context_mask, rotary_pos_emb
+                    )
+        else:
+            raise ValueError("Invalid activation recompute method.")
+
+        return hidden_states
+
     def forward(
         self,
         hidden_states: Tensor,
         attention_mask: Tensor,
-        inference_params=None,
+        context: Tensor = None,
+        context_mask: Tensor = None,
         rotary_pos_emb: Tensor = None,
+        rotary_pos_cos: Tensor = None,
+        rotary_pos_sin: Tensor = None,
+        attention_bias: Tensor = None,
+        inference_params: InferenceParams = None,
+        packed_seq_params: PackedSeqParams = None,
+        sequence_len_offset: Tensor = None,
     ):
         if not self.pre_process:
             # See set_input_tensor()
@@ -913,13 +1044,116 @@ class MambaMoEStackV3(MegatronModule):
             inference_params.max_seqlen = inference_params.max_sequence_length
             inference_params.seqlen_offset = inference_params.sequence_len_offset
 
-        for layer, symbol, idx in zip(self.layers, self.layer_type_list, range(len(self.layer_type_list))):
-            hidden_states = layer(
-                hidden_states,
-                attention_mask,
-                inference_params=inference_params,
-                rotary_pos_emb=rotary_pos_emb,
+        if self.config.sequence_parallel:
+            rng_context = tensor_parallel.get_cuda_rng_tracker().fork()
+        else:
+            rng_context = nullcontext()
+
+        if self.config.fp8:
+            import transformer_engine  # To keep out TE dependency when not training in fp8
+
+            if self.config.fp8 == "e4m3":
+                fp8_format = transformer_engine.common.recipe.Format.E4M3
+            elif self.config.fp8 == "hybrid":
+                fp8_format = transformer_engine.common.recipe.Format.HYBRID
+            else:
+                raise ValueError("E4M3 and HYBRID are the only supported FP8 formats.")
+
+            fp8_recipe = TEDelayedScaling(
+                config=self.config,
+                fp8_format=fp8_format,
+                override_linear_precision=(False, False, not self.config.fp8_wgrad),
             )
+            fp8_group = None
+            if parallel_state.model_parallel_is_initialized():
+                fp8_group = parallel_state.get_amax_reduction_group(
+                    with_context_parallel=True, tp_only_amax_red=self.tp_only_amax_red
+                )
+            fp8_context = transformer_engine.pytorch.fp8_autocast(
+                enabled=True, fp8_recipe=fp8_recipe, fp8_group=fp8_group
+            )
+        else:
+            fp8_context = nullcontext()
+
+        with rng_context, fp8_context:
+            # Forward pass.
+            if self.config.recompute_granularity == 'full' and self.training:
+                hidden_states = self._checkpointed_forward(
+                    hidden_states=hidden_states,
+                    attention_mask=attention_mask,
+                    context=context,
+                    context_mask=context_mask,
+                    rotary_pos_emb=rotary_pos_emb,
+                    attention_bias=attention_bias,
+                    packed_seq_params=packed_seq_params,
+                )
+            else:
+                for layer, symbol, idx in zip(self.layers, self.layer_type_list, range(len(self.layer_type_list))):
+                    # hidden_states = layer(
+                    #     hidden_states,
+                    #     attention_mask,
+                    #     inference_params=inference_params,
+                    #     rotary_pos_emb=rotary_pos_emb,
+                    # )
+                    hidden_states, context = layer(
+                        hidden_states=hidden_states,
+                        attention_mask=attention_mask,
+                        context=context,
+                        context_mask=context_mask,
+                        rotary_pos_emb=rotary_pos_emb,
+                        attention_bias=attention_bias,
+                        inference_params=inference_params,
+                        packed_seq_params=packed_seq_params,
+                    )
+                # for l_no, layer in enumerate(self.layers):
+                #     with self.offload_context:
+                #         layer.use_cudagraph = True
+                #         if (len(self.cuda_graphs) == 0) or (not self.training):
+                #             hidden_states, context = layer(
+                #                 hidden_states=hidden_states,
+                #                 attention_mask=attention_mask,
+                #                 context=context,
+                #                 context_mask=context_mask,
+                #                 rotary_pos_emb=rotary_pos_emb,
+                #                 rotary_pos_cos=rotary_pos_cos,
+                #                 rotary_pos_sin=rotary_pos_sin,
+                #                 attention_bias=attention_bias,
+                #                 inference_params=inference_params,
+                #                 packed_seq_params=packed_seq_params,
+                #                 sequence_len_offset=sequence_len_offset,
+                #             )
+                #         else:
+                #             # CUDA graph replay for layer `l_no` and microbatch
+                #             # `self.current_microbatch`. TransformerEngine versions>=1.10
+                #             # allow keyword arguments with CUDA graph. However, CUDA graph
+                #             # acccepts only Tensor inputs and Tensor outputs. Hence,
+                #             # `inference_params` and `packed_seq_params` are excluded from
+                #             # input list while output is limited to `hidden_states`.
+                #             cg_index = self.current_microbatch % len(self.cuda_graphs[l_no])
+                #             assert not any(
+                #                 [inference_params, packed_seq_params]
+                #             ), "CUDA graph accepts only Tensor inputs."
+                #             optional_inputs = self.get_cuda_graph_optional_args(
+                #                 attention_mask,
+                #                 context,
+                #                 context_mask,
+                #                 rotary_pos_emb,
+                #                 attention_bias,
+                #                 inference_params,
+                #                 packed_seq_params,
+                #             )
+                #             hidden_states = self.cuda_graphs[l_no][cg_index](
+                #                 hidden_states, **optional_inputs
+                #             )
+
+                #     if (
+                #         torch.is_grad_enabled()
+                #         and self.config.cpu_offloading
+                #         and self.group_prefetch_offload_commit_async is not None
+                #     ):
+                #         hidden_states = self.group_prefetch_offload_commit_async(hidden_states)
+
+        
 
         # hidden_states,
         # attention_mask=None,

@@ -258,7 +258,10 @@ def core_gpt_dataset_config_from_args(args):
     blend: Optional[Tuple[List[str], Optional[List[float]]]]
     blend_per_split: Optional[List[Optional[Tuple[List[str], Optional[List[float]]]]]]
     blend, blend_per_split = get_blend_and_blend_per_split(args)
-
+    # print_rank_0(f" == core_gpt_dataset_config_from_args blend: {blend}")
+    # print_rank_0(f" == core_gpt_dataset_config_from_args blend_per_split: {blend_per_split}")
+    # print("### core_gpt_dataset_config_from_args blend: {}\n".format(blend))
+    # print("### core_gpt_dataset_config_from_args blend_per_split: {}\n".format(blend_per_split))
     return GPTDatasetConfig(
         random_seed=args.seed,
         sequence_length=args.seq_length,
@@ -287,6 +290,8 @@ def train_valid_test_datasets_provider(train_val_test_num_samples):
 
     config = core_gpt_dataset_config_from_args(args)
 
+    # print("### train_valid_test_datasets_provider config: {}\n".format(config))
+
     if args.mock_data:
         dataset_type = MockGPTDataset
     else:
@@ -301,6 +306,9 @@ def train_valid_test_datasets_provider(train_val_test_num_samples):
         is_dataset_built_on_rank,
         config
     ).build()
+    # print("### train_valid_test_datasets_provider train_ds: {}\n".format(train_ds))
+    # print("### train_valid_test_datasets_provider valid_ds: {}\n".format(valid_ds))
+    # print("### train_valid_test_datasets_provider test_ds: {}\n".format(test_ds))
 
     print_rank_0("> finished creating GPT datasets ...")
 
