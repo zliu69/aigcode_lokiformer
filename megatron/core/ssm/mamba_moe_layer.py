@@ -17,7 +17,7 @@ from megatron.core.transformer.identity_op import IdentityFuncOp, IdentityOp
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
-
+from megatron.core.utils import make_viewless_tensor
 
 @dataclass
 class MambaMOELayerSubmodules:
@@ -165,7 +165,15 @@ class MambaMOELayer(MegatronModule):
                 mlp_output_with_bias, residual, self.hidden_dropout
             )
 
-        return hidden_states, context
+        output = make_viewless_tensor(
+            inp=hidden_states, requires_grad=hidden_states.requires_grad, keep_graph=True
+        )
+
+        # CUDA graph requires returned values to be Tensors
+        # if self.config.external_cuda_graph and self.training:
+        #     return output
+        return output, context
+        # return hidden_states, context
 
     def allocate_inference_cache(self, batch_size, max_seqlen, dtype=None):
         """Allocate the inference cache."""

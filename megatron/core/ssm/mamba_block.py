@@ -841,7 +841,7 @@ class MambaMoEStackV3(MegatronModule):
             pp_layer_offset, layer_type_list = self._select_layers_for_pipeline_parallel(
                 layer_type_list
             )
-
+        print("### pp rank: {}, pp_layer_offset:{}, layer_type_list:{}\n".format(parallel_state.get_pipeline_model_parallel_rank(), pp_layer_offset, layer_type_list))
         self.layers = nn.ModuleList()
         self.layer_type_list = []
         for i, layer_type in enumerate(layer_type_list):
@@ -863,7 +863,7 @@ class MambaMoEStackV3(MegatronModule):
                 #     skip_next = True
                 # else:
                 layer = build_module(
-                    submodules.transformer_layer, config=self.config, layer_number=i + 1
+                    submodules.transformer_layer, config=self.config, layer_number=i + 1,
                 )
             # elif layer_type == LayerSymbols.MLP:
             #     print("submodules.mlp_layer", submodules.mlp_layer)
@@ -1183,7 +1183,7 @@ class MambaMoEStackV3(MegatronModule):
             inp=hidden_states, requires_grad=hidden_states.requires_grad, keep_graph=True
         )
 
-        return hidden_states
+        return output
     
     def sharded_state_dict(
         self, prefix: str = '', sharded_offsets: tuple = (), metadata: dict = None
