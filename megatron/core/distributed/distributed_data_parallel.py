@@ -47,6 +47,7 @@ class DistributedDataParallel(_BaseDataParallel):
             log_config_to_disk(config, locals(), prefix=type(self).__name__)
 
         self.module = module
+        print("### DistributedDataParallel get_pipeline_model_parallel_rank: {}\n".format(parallel_state.get_pipeline_model_parallel_rank()))
 
         # If bucket_size is not provided as an input, use sane default.
         # If using very large dp_sizes, make buckets larger to ensure that chunks used in NCCL

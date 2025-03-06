@@ -345,7 +345,7 @@ GPT_MODEL_ARGS=(
     # --use-dist-ckpt
     # --auto-detect-ckpt-format
     --ckpt-format torch
-    # --use-distributed-optimizer
+    --use-distributed-optimizer
     # --num-distributed-optimizer-instances 4
     # --no-gradient-accumulation-fusion
 
@@ -353,8 +353,8 @@ GPT_MODEL_ARGS=(
     --use-precision-aware-optimizer
     --exp-avg-dtype fp16
     --exp-avg-sq-dtype fp16
-    --use-bf16mv-optimizer
-    --main-grads-dtype bf16
+    # --use-bf16mv-optimizer
+    # --main-grads-dtype bf16
 
     # --reset-position-ids
     # --reset-attention-mask
@@ -478,8 +478,8 @@ MODEL_PARALLEL_ARGS=(
     --expert-model-parallel-size $EXPERT_MODEL_PARALLEL_SIZE
     # --sequence-parallel
     --pipeline-model-parallel-size $PIPELINE_MODEL_PARALLEL_SIZE
-    # --overlap-param-gather
-    # --overlap-grad-reduce
+    --overlap-param-gather
+    --overlap-grad-reduce
     # --use-torch-fsdp2
     # --ddp-average-in-collective
     # --overlap-param-gather-with-optimizer-step

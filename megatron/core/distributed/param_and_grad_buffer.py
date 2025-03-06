@@ -122,13 +122,13 @@ class _ParamAndGradBucketGroup:
             self.intra_distributed_optimizer_instance_rank = torch.distributed.get_rank(
                 group=collective_group
             )
-            print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_group: {}\n".format(torch.distributed.get_process_group_ranks(self.intra_distributed_optimizer_instance_group)))
+            print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_group: {}\n".format(torch.distributed.get_process_group_ranks(self.intra_distributed_optimizer_instance_group)))           
             print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_size: {}\n".format(self.intra_distributed_optimizer_instance_size))
             print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_rank: {}\n".format(self.intra_distributed_optimizer_instance_rank))
 
         else:
             self.data_parallel_group = collective_group
-            print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_group: {}\n".format(torch.distributed.get_process_group_ranks(self.intra_distributed_optimizer_instance_group)))
+            # print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_group: {}\n".format(torch.distributed.get_process_group_ranks(self.data_parallel_group)))
 
 
         # State for bookkeeping: params is the set of parameters this bucket group is
@@ -345,9 +345,9 @@ class _ParamAndGradBucketGroup:
                     local_data_view = shard_buffer(
                         bucket.grad_data, self.intra_distributed_optimizer_instance_size
                     )[self.intra_distributed_optimizer_instance_rank]
-                    print("### start_grad_sync local_data_view: {}\n".format(local_data_view))
-                    print("### start_grad_sync async_op: {}\n".format(async_op))
-                    print("### _ParamAndGradBucketGroup communication_group: {}\n".format(torch.distributed.get_process_group_ranks(communication_group)))
+                    # print("### start_grad_sync local_data_view: {}\n".format(local_data_view))
+                    # print("### start_grad_sync async_op: {}\n".format(async_op))
+                    # print("### _ParamAndGradBucketGroup communication_group: {}\n".format(torch.distributed.get_process_group_ranks(communication_group)))
 
                     dist_reduce_scatter_func(
                         local_data_view,
@@ -357,8 +357,8 @@ class _ParamAndGradBucketGroup:
                         async_op=async_op,
                     )
                 else:
-                    print("### start_grad_sync async_op: {}\n".format(async_op))
-                    print("### _ParamAndGradBucketGroup communication_group: {}\n".format(torch.distributed.get_process_group_ranks(communication_group)))
+                    # print("### start_grad_sync async_op: {}\n".format(async_op))
+                    # print("### _ParamAndGradBucketGroup communication_group: {}\n".format(torch.distributed.get_process_group_ranks(communication_group)))
 
                     torch.distributed.all_reduce(
                         bucket.grad_data, op=reduce_op, group=communication_group, async_op=async_op

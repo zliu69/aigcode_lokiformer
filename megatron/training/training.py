@@ -615,6 +615,7 @@ def get_model(model_provider_func, model_type=ModelType.encoder_or_decoder, wrap
         kwargs['average_in_collective'] = args.ddp_average_in_collective
         ddp_config = DistributedDataParallelConfig(**kwargs)
         print("### get_model ddp_config: {}\n".format(ddp_config))
+        print("### get_model model before DP: {}\n".format(model))
         overlap_param_gather_with_optimizer_step = getattr(args, 'overlap_param_gather_with_optimizer_step', False)
         model = [DP(config=config,
                      ddp_config=ddp_config,

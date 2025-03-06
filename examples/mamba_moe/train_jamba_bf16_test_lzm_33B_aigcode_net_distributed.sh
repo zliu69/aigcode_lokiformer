@@ -3,7 +3,7 @@
 # Use: ./train.sh <data-path> <tokenizer-path>
 
 # MODEL_SCALE="2b" # or "8B"
-MODEL_SCALE="33b"
+
 # MODEL_SCALE="20b"
 # embedding: 0.53b
 
@@ -15,7 +15,39 @@ MODEL_SCALE="33b"
 # 1.2b, 8 experts, 48 layers. 1024 hidden, attn_heads = 16
 # 2b,  16 experts, 48 layers. 1024 hidden, attn_heads = 16
 
+MAX_RETRIES=60  # 最大重试次数
+RETRY_INTERVAL=5  # 每次重试的间隔时间（秒）
 
+# 循环执行 nslookup，直到成功解析地址
+retry_count=0
+while true; do
+    # 执行 nslookup 命令
+    nslookup_output=$(nslookup "$MASTER_ADDR" 2>&1)
+    nslookup_status=$?
+
+    # 检查 nslookup 是否成功
+    if [ $nslookup_status -eq 0 ]; then
+        echo "Successfully resolved $MASTER_ADDR"
+        break  # 成功解析后退出循环
+    else
+        echo "Failed to resolve $MASTER_ADDR (Attempt $retry_count/$MAX_RETRIES):"
+        echo "$nslookup_output"
+        retry_count=$((retry_count + 1))
+
+        # 如果达到最大重试次数，退出脚本
+        if [ $retry_count -ge $MAX_RETRIES ]; then
+            echo "Failed to resolve $MASTER_ADDR after $MAX_RETRIES attempts. Exiting."
+            exit 1
+        fi
+
+        # 等待一段时间后重试
+        echo "Retrying in $RETRY_INTERVAL seconds..."
+        sleep $RETRY_INTERVAL
+    fi
+done
+
+export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
+MODEL_SCALE="33b"
 case "${MODEL_SCALE}" in
     "356M")
         TENSOR_MODEL_PARALLEL_SIZE=1
@@ -69,13 +101,13 @@ case "${MODEL_SCALE}" in
         ;;
     "33b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        EXPERT_MODEL_PARALLEL_SIZE=8
-        PIPELINE_MODEL_PARALLEL_SIZE=8
+        EXPERT_MODEL_PARALLEL_SIZE=2
+        PIPELINE_MODEL_PARALLEL_SIZE=4
         NUM_LAYERS=16
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=1024
+        GLOBAL_BATCH_SIZE=16384
         ;;
     *)
         echo "Invalid version specified"
@@ -156,7 +188,9 @@ TOKENIZER_PATH="/sharedata/sy/model/map_neo_7b"
 export NCCL_IB_SL=1
 export CUDA_DEVICE_MAX_CONNECTIONS=1
 export NCCL_IB_TIMEOUT=19
-export NCCL_IB_QPS_PER_CONNECTION=4
+export NCCL_IB_QPS_PER_CONNECTION=32
+export NCCL_SOCKET_NTHREADS=8
+# export NCCL_BLOCKING_WAIT=1
 
 # export GPUS_PER_NODE=8
 # # Change for multinode config
@@ -191,7 +225,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_moev2_convatt_knblock_mlav2_swiglu_test_sq2048_hs1024_ln32_05b_tp1_ep8_sample_test_aigcode_net_dist_new_womoerecompute_v8"
+EXP_NAME="jamba_moev2_convatt_knblock_mlav2_swiglu_test_sq4096_hs4096_bs16384_mbs2_ln16_33b_tp1_ep1_pp4_sample_test_aigcode_net_dist_new_32n256gpu_v2"
 
 GROUP_NAME="mamba_moe_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -347,9 +381,9 @@ GPT_MODEL_ARGS=(
     # --no-gradient-accumulation-fusion
 
 
-    # --use-precision-aware-optimizer
-    # --exp-avg-dtype fp16
-    # --exp-avg-sq-dtype fp16
+    --use-precision-aware-optimizer
+    --exp-avg-dtype fp16
+    --exp-avg-sq-dtype fp16
     # --use-bf16mv-optimizer
     # --main-grads-dtype bf16
 
@@ -372,7 +406,7 @@ GPT_MODEL_ARGS=(
 
     # knowledge block
     --use-knowledge-block
-    --knowledge-block-freq 5
+    --knowledge-block-freq 4
     # --knowledge-block-start-layer-idx 5
     --knowledge-block-fields-num 64
     --knowledge-block-heads-num 32
@@ -386,7 +420,7 @@ GPT_MODEL_ARGS=(
 )
 
 MOE_ARGS=(
-    --num-experts 16
+    --num-experts 18
     --moe-router-topk 2
     # --moe-per-layer-logging
 
@@ -400,7 +434,7 @@ MOE_ARGS=(
     --moe-grouped-gemm
     --moe-token-dispatcher-type alltoall
 
-    --input-conv-freq 5
+    --input-conv-freq 4
     # --input-conv-start-layer-idx 5
     --conv-attention-kernel-size 4
 
@@ -414,7 +448,7 @@ MOE_ARGS=(
 )
 
 MAMBA_ARGS=(
-    --hybrid-attention-ratio 0.2
+    --hybrid-attention-ratio 0.25
     --hybrid-mlp-ratio 0.5
 )
 # GPT_MODEL_ARGS=(
@@ -433,7 +467,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 8
+    --micro-batch-size 2
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256
@@ -488,7 +522,7 @@ DATA_ARGS=(
     # --vocab-file $VOCAB_FILE 
     # --merge-file $MERGE_FILE 
     --split 99,1,0
-    # --dataloader-type cyclic
+    --dataloader-type cyclic
 )
 
 EVAL_AND_LOGGING_ARGS=(

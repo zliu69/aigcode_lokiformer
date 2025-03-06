@@ -365,6 +365,12 @@ class GPTDataset(MegatronDataset):
 
             sequence_length = self.config.sequence_length
             num_tokens_per_epoch = self._get_num_tokens_per_epoch()
+            
+            # print("### _build_document_sample_shuffle_indices self.indices: {}\n".format(self.indices))
+            # print("### _build_document_sample_shuffle_indices self.dataset.sequence_lengths: {}\n".format(self.dataset.sequence_lengths))
+
+            # print("### _build_document_sample_shuffle_indices num_tokens_per_epoch: {}\n".format(num_tokens_per_epoch))
+
             num_epochs = self._get_num_epochs(num_tokens_per_epoch)
 
             if num_epochs == 1:

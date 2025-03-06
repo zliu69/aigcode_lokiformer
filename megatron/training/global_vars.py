@@ -151,7 +151,7 @@ def rebuild_tokenizer(args):
 
 
 def _set_tensorboard_writer(args):
-    print("##################### args in _set_tensorboard_writer ##############", args)
+    # print("##################### args in _set_tensorboard_writer ##############", args)
     """Set tensorboard writer."""
     global _GLOBAL_TENSORBOARD_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_TENSORBOARD_WRITER,
@@ -172,7 +172,7 @@ def _set_tensorboard_writer(args):
 
 
 def _set_wandb_writer(args):
-    print("##################### args in _set_wandb_writer ##############", args)
+    # print("##################### args in _set_wandb_writer ##############", args)
     global _GLOBAL_WANDB_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_WANDB_WRITER,
                                    'wandb writer')
