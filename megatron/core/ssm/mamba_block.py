@@ -888,6 +888,7 @@ class MambaMoEStackV3(MegatronModule):
                 hidden_size=self.config.hidden_size,
                 eps=self.config.layernorm_epsilon,
             )
+        # self.tp_only_amax_red = config.tp_only_amax_red
 
         self.apply(partial(_init_weights, n_layer=self.config.num_layers))
 
@@ -1049,111 +1050,111 @@ class MambaMoEStackV3(MegatronModule):
         else:
             rng_context = nullcontext()
 
-        if self.config.fp8:
-            import transformer_engine  # To keep out TE dependency when not training in fp8
+        # if self.config.fp8:
+        #     import transformer_engine  # To keep out TE dependency when not training in fp8
 
-            if self.config.fp8 == "e4m3":
-                fp8_format = transformer_engine.common.recipe.Format.E4M3
-            elif self.config.fp8 == "hybrid":
-                fp8_format = transformer_engine.common.recipe.Format.HYBRID
-            else:
-                raise ValueError("E4M3 and HYBRID are the only supported FP8 formats.")
+        #     if self.config.fp8 == "e4m3":
+        #         fp8_format = transformer_engine.common.recipe.Format.E4M3
+        #     elif self.config.fp8 == "hybrid":
+        #         fp8_format = transformer_engine.common.recipe.Format.HYBRID
+        #     else:
+        #         raise ValueError("E4M3 and HYBRID are the only supported FP8 formats.")
 
-            fp8_recipe = TEDelayedScaling(
-                config=self.config,
-                fp8_format=fp8_format,
-                override_linear_precision=(False, False, not self.config.fp8_wgrad),
-            )
-            fp8_group = None
-            if parallel_state.model_parallel_is_initialized():
-                fp8_group = parallel_state.get_amax_reduction_group(
-                    with_context_parallel=True, tp_only_amax_red=self.tp_only_amax_red
-                )
-            fp8_context = transformer_engine.pytorch.fp8_autocast(
-                enabled=True, fp8_recipe=fp8_recipe, fp8_group=fp8_group
+        #     fp8_recipe = TEDelayedScaling(
+        #         config=self.config,
+        #         fp8_format=fp8_format,
+        #         override_linear_precision=(False, False, not self.config.fp8_wgrad),
+        #     )
+        #     fp8_group = None
+        #     if parallel_state.model_parallel_is_initialized():
+        #         fp8_group = parallel_state.get_amax_reduction_group(
+        #             with_context_parallel=True, tp_only_amax_red=self.tp_only_amax_red
+        #         )
+        #     fp8_context = transformer_engine.pytorch.fp8_autocast(
+        #         enabled=True, fp8_recipe=fp8_recipe, fp8_group=fp8_group
+        #     )
+        # else:
+        #     fp8_context = nullcontext()
+
+        # with rng_context, fp8_context:
+            # Forward pass.
+        if self.config.recompute_granularity == 'full' and self.training:
+            hidden_states = self._checkpointed_forward(
+                hidden_states=hidden_states,
+                attention_mask=attention_mask,
+                context=context,
+                context_mask=context_mask,
+                rotary_pos_emb=rotary_pos_emb,
+                attention_bias=attention_bias,
+                packed_seq_params=packed_seq_params,
             )
         else:
-            fp8_context = nullcontext()
-
-        with rng_context, fp8_context:
-            # Forward pass.
-            if self.config.recompute_granularity == 'full' and self.training:
-                hidden_states = self._checkpointed_forward(
+            for layer, symbol, idx in zip(self.layers, self.layer_type_list, range(len(self.layer_type_list))):
+                # hidden_states = layer(
+                #     hidden_states,
+                #     attention_mask,
+                #     inference_params=inference_params,
+                #     rotary_pos_emb=rotary_pos_emb,
+                # )
+                hidden_states, context = layer(
                     hidden_states=hidden_states,
                     attention_mask=attention_mask,
                     context=context,
                     context_mask=context_mask,
                     rotary_pos_emb=rotary_pos_emb,
                     attention_bias=attention_bias,
+                    inference_params=inference_params,
                     packed_seq_params=packed_seq_params,
                 )
-            else:
-                for layer, symbol, idx in zip(self.layers, self.layer_type_list, range(len(self.layer_type_list))):
-                    # hidden_states = layer(
-                    #     hidden_states,
-                    #     attention_mask,
-                    #     inference_params=inference_params,
-                    #     rotary_pos_emb=rotary_pos_emb,
-                    # )
-                    hidden_states, context = layer(
-                        hidden_states=hidden_states,
-                        attention_mask=attention_mask,
-                        context=context,
-                        context_mask=context_mask,
-                        rotary_pos_emb=rotary_pos_emb,
-                        attention_bias=attention_bias,
-                        inference_params=inference_params,
-                        packed_seq_params=packed_seq_params,
-                    )
-                # for l_no, layer in enumerate(self.layers):
-                #     with self.offload_context:
-                #         layer.use_cudagraph = True
-                #         if (len(self.cuda_graphs) == 0) or (not self.training):
-                #             hidden_states, context = layer(
-                #                 hidden_states=hidden_states,
-                #                 attention_mask=attention_mask,
-                #                 context=context,
-                #                 context_mask=context_mask,
-                #                 rotary_pos_emb=rotary_pos_emb,
-                #                 rotary_pos_cos=rotary_pos_cos,
-                #                 rotary_pos_sin=rotary_pos_sin,
-                #                 attention_bias=attention_bias,
-                #                 inference_params=inference_params,
-                #                 packed_seq_params=packed_seq_params,
-                #                 sequence_len_offset=sequence_len_offset,
-                #             )
-                #         else:
-                #             # CUDA graph replay for layer `l_no` and microbatch
-                #             # `self.current_microbatch`. TransformerEngine versions>=1.10
-                #             # allow keyword arguments with CUDA graph. However, CUDA graph
-                #             # acccepts only Tensor inputs and Tensor outputs. Hence,
-                #             # `inference_params` and `packed_seq_params` are excluded from
-                #             # input list while output is limited to `hidden_states`.
-                #             cg_index = self.current_microbatch % len(self.cuda_graphs[l_no])
-                #             assert not any(
-                #                 [inference_params, packed_seq_params]
-                #             ), "CUDA graph accepts only Tensor inputs."
-                #             optional_inputs = self.get_cuda_graph_optional_args(
-                #                 attention_mask,
-                #                 context,
-                #                 context_mask,
-                #                 rotary_pos_emb,
-                #                 attention_bias,
-                #                 inference_params,
-                #                 packed_seq_params,
-                #             )
-                #             hidden_states = self.cuda_graphs[l_no][cg_index](
-                #                 hidden_states, **optional_inputs
-                #             )
+            # for l_no, layer in enumerate(self.layers):
+            #     with self.offload_context:
+            #         layer.use_cudagraph = True
+            #         if (len(self.cuda_graphs) == 0) or (not self.training):
+            #             hidden_states, context = layer(
+            #                 hidden_states=hidden_states,
+            #                 attention_mask=attention_mask,
+            #                 context=context,
+            #                 context_mask=context_mask,
+            #                 rotary_pos_emb=rotary_pos_emb,
+            #                 rotary_pos_cos=rotary_pos_cos,
+            #                 rotary_pos_sin=rotary_pos_sin,
+            #                 attention_bias=attention_bias,
+            #                 inference_params=inference_params,
+            #                 packed_seq_params=packed_seq_params,
+            #                 sequence_len_offset=sequence_len_offset,
+            #             )
+            #         else:
+            #             # CUDA graph replay for layer `l_no` and microbatch
+            #             # `self.current_microbatch`. TransformerEngine versions>=1.10
+            #             # allow keyword arguments with CUDA graph. However, CUDA graph
+            #             # acccepts only Tensor inputs and Tensor outputs. Hence,
+            #             # `inference_params` and `packed_seq_params` are excluded from
+            #             # input list while output is limited to `hidden_states`.
+            #             cg_index = self.current_microbatch % len(self.cuda_graphs[l_no])
+            #             assert not any(
+            #                 [inference_params, packed_seq_params]
+            #             ), "CUDA graph accepts only Tensor inputs."
+            #             optional_inputs = self.get_cuda_graph_optional_args(
+            #                 attention_mask,
+            #                 context,
+            #                 context_mask,
+            #                 rotary_pos_emb,
+            #                 attention_bias,
+            #                 inference_params,
+            #                 packed_seq_params,
+            #             )
+            #             hidden_states = self.cuda_graphs[l_no][cg_index](
+            #                 hidden_states, **optional_inputs
+            #             )
 
-                #     if (
-                #         torch.is_grad_enabled()
-                #         and self.config.cpu_offloading
-                #         and self.group_prefetch_offload_commit_async is not None
-                #     ):
-                #         hidden_states = self.group_prefetch_offload_commit_async(hidden_states)
+            #     if (
+            #         torch.is_grad_enabled()
+            #         and self.config.cpu_offloading
+            #         and self.group_prefetch_offload_commit_async is not None
+            #     ):
+            #         hidden_states = self.group_prefetch_offload_commit_async(hidden_states)
 
-        
+    
 
         # hidden_states,
         # attention_mask=None,

@@ -31,9 +31,9 @@
 # done
 
 # export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
-ulimit -n 65536
-sysctl -w fs.file-max=102400
-sysctl -w vm.max_map_count=262144
+# ulimit -n 65536
+# sysctl -w fs.file-max=102400
+# sysctl -w vm.max_map_count=262144
 MODEL_SCALE="33b"
 case "${MODEL_SCALE}" in
     "356M")
@@ -88,13 +88,13 @@ case "${MODEL_SCALE}" in
         ;;
     "33b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        EXPERT_MODEL_PARALLEL_SIZE=8
-        PIPELINE_MODEL_PARALLEL_SIZE=2
+        EXPERT_MODEL_PARALLEL_SIZE=2
+        PIPELINE_MODEL_PARALLEL_SIZE=4
         NUM_LAYERS=16
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=256
+        GLOBAL_BATCH_SIZE=64
         ;;
     *)
         echo "Invalid version specified"
@@ -111,6 +111,11 @@ DATA_PATH="
 /sharedata/zimoliu/scripts/data_process/res/ChineseWebText2_1.0
 /sharedata/zimoliu/scripts/data_process/res/chinese-fineweb-edu-v2_1.0
 /sharedata/zimoliu/scripts/data_process/res/TxT360_0.5
+/sharedata/zimoliu/scripts/data_process/res/FineFineWeb_0.15_0
+/sharedata/zimoliu/scripts/data_process/res/FineFineWeb_0.15_1
+/sharedata/zimoliu/scripts/data_process/res/FineFineWeb_0.15_2
+/sharedata/zimoliu/scripts/data_process/res/FineFineWeb_0.15_3
+/sharedata/zimoliu/scripts/data_process/res/FineFineWeb_0.15_4
 "
 # VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
@@ -157,7 +162,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_test_sq4096_hs4096_bs1024_mbs2_ln16_33b_tp1_ep8_pp4_sample_test_aigcode_net_dist_new_2n16gpu_v18"
+EXP_NAME="jamba_ofiicial_sample_bug_test_v12"
 
 GROUP_NAME="mamba_moe_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -257,7 +262,7 @@ GPT_MODEL_ARGS=(
 )
 
 MOE_ARGS=(
-    --num-experts 16
+    --num-experts 18
     --moe-router-topk 2
     # --moe-per-layer-logging
 
@@ -319,20 +324,24 @@ TRAINING_ARGS=(
     --init-method-std 0.006 
     --clip-grad 1.0 
     --bf16
-    --lr 5.0e-4
+    --fp8-format hybrid
+    --lr 3.0e-4
     --lr-decay-style cosine 
-    --min-lr 3.5e-4
+    --min-lr 2.1e-4
     --distributed-backend nccl
     # --recompute-activations
 
-    --recompute-granularity full
-    --recompute-method uniform
-    --recompute-num-layers 1
+    # --recompute-granularity full
+    # --recompute-method uniform
+    # --recompute-num-layers 1
 
     # --distribute-saved-activations
    
     # --lr-warmup-fraction .001 
     # --lr-decay-iters 430000 
+
+    --defer-embedding-wgrad-compute
+    --wgrad-deferral-limit 8
 )
 
 MODEL_PARALLEL_ARGS=(
@@ -363,7 +372,7 @@ DATA_ARGS=(
 )
 
 EVAL_AND_LOGGING_ARGS=(
-    --log-interval 10
+    --log-interval 1
     --save-interval 1000 
     --eval-interval 500
     --save $CHECKPOINT_DIR 

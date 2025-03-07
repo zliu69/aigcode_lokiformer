@@ -5,6 +5,8 @@ import os
 import torch
 from functools import partial
 from typing import List, Optional, Tuple, Union
+from contextlib import nullcontext
+import inspect
 
 from megatron.training import get_args
 from megatron.training import print_rank_0
@@ -29,10 +31,17 @@ from megatron.training.arguments import core_transformer_config_from_args
 from megatron.core.models.gpt.gpt_layer_specs import get_gpt_layer_with_transformer_engine_spec
 # from megatron.core.models.mamba.mamba_layer_moe_specs import get_mamba_moe_stack_spec
 from megatron.core.models.mamba.jamba_layer_specs import get_jamba_stack_spec
-
+# from megatron.training.tokenizer import build_tokenizer
+# import transformers
 
 stimer = StragglerDetector()
 
+# args = get_args()
+# local_tokenizer = transformers.AutoTokenizer.from_pretrained(
+#             pretrained_model_name_or_path="/sharedata/zyf/models/Qwen2.5-1.5B-Instruct", 
+#             trust_remote_code=True,
+#         )
+# print("### local_tokenizer : {}\n".format(local_tokenizer))
 def count_parameters_in_layer(model, layer_name):
     num_params = 0
     for name, param in model.named_parameters():
@@ -102,23 +111,38 @@ def model_provider(pre_process=True, post_process=True) -> MambaMoEModel:
         use_transformer_engine=(args.transformer_impl == 'transformer_engine')
     )
     print_rank_0(f" == all args: {args}")
-    model = MambaMoEModel(
-        config=config,
-        mamba_moe_stack_spec=mamba_moe_stack_spec,
-        vocab_size=args.padded_vocab_size,
-        max_sequence_length=args.max_position_embeddings,
-        pre_process=pre_process,
-        hybrid_attention_ratio=args.hybrid_attention_ratio,
-        hybrid_mlp_ratio=args.hybrid_mlp_ratio,
-        hybrid_override_pattern=args.hybrid_override_pattern,
-        post_process=post_process,
-        fp16_lm_cross_entropy=args.fp16_lm_cross_entropy,
-        parallel_output=True,
-        share_embeddings_and_output_weights=not args.untie_embeddings_and_output_weights,
-        position_embedding_type=args.position_embedding_type,
-        rotary_percent=args.rotary_percent,
-        rotary_base=args.rotary_base
-    )
+    build_model_context = nullcontext
+    build_model_context_args = {}
+    if args.fp8_param_gather:
+        try:
+            from transformer_engine.pytorch import fp8_model_init
+
+            build_model_context = fp8_model_init
+            build_model_context_args["enabled"] = True
+
+            # Check if fp8_model_init supports preserve_high_precision_init_val
+            if "preserve_high_precision_init_val" in inspect.signature(fp8_model_init).parameters:
+                build_model_context_args["preserve_high_precision_init_val"] = True
+        except:
+            raise RuntimeError("--fp8-param-gather requires `fp8_model_init` from TransformerEngine, but not found.")
+    with build_model_context(**build_model_context_args):
+        model = MambaMoEModel(
+            config=config,
+            mamba_moe_stack_spec=mamba_moe_stack_spec,
+            vocab_size=args.padded_vocab_size,
+            max_sequence_length=args.max_position_embeddings,
+            pre_process=pre_process,
+            hybrid_attention_ratio=args.hybrid_attention_ratio,
+            hybrid_mlp_ratio=args.hybrid_mlp_ratio,
+            hybrid_override_pattern=args.hybrid_override_pattern,
+            post_process=post_process,
+            fp16_lm_cross_entropy=args.fp16_lm_cross_entropy,
+            parallel_output=True,
+            share_embeddings_and_output_weights=not args.untie_embeddings_and_output_weights,
+            position_embedding_type=args.position_embedding_type,
+            rotary_percent=args.rotary_percent,
+            rotary_base=args.rotary_base
+        )
     total_params = 0
     print_rank_0(f" == model arch: {model}")
     print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
@@ -147,6 +171,11 @@ def get_batch(data_iterator):
 
     # slice batch along sequence dimension for context parallelism
     batch = get_batch_on_this_cp_rank(batch)
+
+    # print("### get batch batch: {}\n".format(batch))
+
+    # print("### get batch tokens: {}\n labels: {}\n".format(local_tokenizer.batch_decode(batch["tokens"]), local_tokenizer.batch_decode(batch["labels"])))
+    # print("### get batch tokens len : {}\n labels len: {}\n".format(len(batch["tokens"][0]), len(batch["labels"][0])))
 
     return batch.values()
 
