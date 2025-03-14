@@ -31,9 +31,9 @@
 # done
 
 # export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
-# ulimit -n 65536
-# sysctl -w fs.file-max=102400
-# sysctl -w vm.max_map_count=262144
+sysctl -w fs.file-max=102400
+ulimit -n 65536
+sysctl -w vm.max_map_count=262144
 MODEL_SCALE="33b"
 case "${MODEL_SCALE}" in
     "356M")
@@ -88,9 +88,9 @@ case "${MODEL_SCALE}" in
         ;;
     "33b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        EXPERT_MODEL_PARALLEL_SIZE=2
-        PIPELINE_MODEL_PARALLEL_SIZE=4
-        NUM_LAYERS=16
+        EXPERT_MODEL_PARALLEL_SIZE=8
+        PIPELINE_MODEL_PARALLEL_SIZE=1
+        NUM_LAYERS=8
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
@@ -162,9 +162,9 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_sample_bug_test_v12"
+EXP_NAME="jamba_ofiicial_sample_bug_test_v16_wifp8_winf_test"
 
-GROUP_NAME="mamba_moe_test"
+GROUP_NAME="mamba_moe_sample_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
@@ -247,9 +247,9 @@ GPT_MODEL_ARGS=(
     --rotary-base 10000
 
     # knowledge block
-    --use-knowledge-block
+    # --use-knowledge-block
     --knowledge-block-freq 4
-    # --knowledge-block-start-layer-idx 5
+    # # --knowledge-block-start-layer-idx 5
     --knowledge-block-fields-num 64
     --knowledge-block-heads-num 32
     --knowledge-block-heads-dim 128
@@ -262,7 +262,7 @@ GPT_MODEL_ARGS=(
 )
 
 MOE_ARGS=(
-    --num-experts 18
+    --num-experts 16
     --moe-router-topk 2
     # --moe-per-layer-logging
 
@@ -340,8 +340,8 @@ TRAINING_ARGS=(
     # --lr-warmup-fraction .001 
     # --lr-decay-iters 430000 
 
-    --defer-embedding-wgrad-compute
-    --wgrad-deferral-limit 8
+    # --defer-embedding-wgrad-compute
+    # --wgrad-deferral-limit 8
 )
 
 MODEL_PARALLEL_ARGS=(
@@ -373,14 +373,15 @@ DATA_ARGS=(
 
 EVAL_AND_LOGGING_ARGS=(
     --log-interval 1
-    --save-interval 1000 
-    --eval-interval 500
+    --save-interval 10000 
+    --eval-interval 10
     --save $CHECKPOINT_DIR 
     --load $CHECKPOINT_DIR 
     --eval-iters 32
     ### tensorboard & wandb
     --tensorboard-dir $TENSORBOARD_DIR 
     --log-timers-to-tensorboard
+    --timing-log-level 2
     --log-throughput
     --log-params-norm
     --wandb-project $PROJECT_DIR

@@ -1,5 +1,5 @@
 import queue
-from megatron.training import get_args
+# from megatron.training import get_args
 
 
 class WeightGradStore:
@@ -11,18 +11,20 @@ class WeightGradStore:
     @classmethod
     def is_supported(cls):
         """If not supported, fallback to original schedule."""
-        args = get_args()
-        if args.pipeline_model_parallel_size <= 1:
-            return False
-        if args.virtual_pipeline_model_parallel_size is not None:
-            return False
-        if args.overlap_grad_reduce:
-            # the logic of overlapping grad reduce should be changed
-            return False
-        if args.transformer_impl == 'transformer_engine':
-            # hard to capture weight gradient computation for transformer_engine
-            return False
+        # args = get_args()
+        # if args.pipeline_model_parallel_size <= 1:
+        #     return False
+        # if args.virtual_pipeline_model_parallel_size is not None:
+        #     return False
+        # if args.overlap_grad_reduce:
+        #     # the logic of overlapping grad reduce should be changed
+        #     return False
+        # if args.transformer_impl == 'transformer_engine':
+        #     # hard to capture weight gradient computation for transformer_engine
+        #     return False
+        # print("ZBH1 is supported: {}\n".format(True))
         return True
+        # return False
 
     @classmethod
     def put(cls, total_input, grad_output, weight, func):

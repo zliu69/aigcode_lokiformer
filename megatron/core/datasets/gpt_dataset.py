@@ -385,6 +385,7 @@ class GPTDataset(MegatronDataset):
             index, and the shuffle index
         """
         path_to_cache = self.config.path_to_cache
+        # print("### _build_document_sample_shuffle_indices path_to_cache: {}\n".format(path_to_cache))
         if path_to_cache is None and not self.config.mock:
             path_to_cache = os.path.join(
                 self.dataset.path_prefix, "cache", f"{type(self).__name__}_indices"
@@ -411,6 +412,7 @@ class GPTDataset(MegatronDataset):
         else:
             cache_hit = False
 
+        # print("### path_to_cache: {}\n".format(path_to_cache))
         if not path_to_cache or (
             not cache_hit
             and (not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0)
@@ -433,7 +435,7 @@ class GPTDataset(MegatronDataset):
             # print("### _build_document_sample_shuffle_indices num_tokens_per_epoch: {}\n".format(num_tokens_per_epoch))
 
             num_epochs = self._get_num_epochs(num_tokens_per_epoch)
-
+            # print("### _build_document_sample_shuffle_indices num_epochs: {}\n".format(num_epochs))
             if num_epochs == 1:
                 separate_final_epoch = False
             else:

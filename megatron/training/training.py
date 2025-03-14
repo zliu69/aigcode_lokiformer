@@ -1714,7 +1714,7 @@ def evaluate(forward_step_func,
     eval_batch_size = args.global_batch_size
     eval_num_microbatches = eval_batch_size // \
         (args.micro_batch_size * args.data_parallel_size)
-
+    print("### doing evlauating ===============================================\n")
     with torch.no_grad():
         iteration = 0
         if verbose:

@@ -110,21 +110,21 @@ class _ParamAndGradBucketGroup:
         collective_group: torch.distributed.ProcessGroup,
         collective_group_size: int,
     ):  
-        print("### _ParamAndGradBucketGroup ddp_config: {}\n".format(ddp_config))
-        print("### _ParamAndGradBucketGroup buckets: {}\n len: {}\n".format(buckets, len(buckets)))
+        # print("### _ParamAndGradBucketGroup ddp_config: {}\n".format(ddp_config))
+        # print("### _ParamAndGradBucketGroup buckets: {}\n len: {}\n".format(buckets, len(buckets)))
         self.buckets = buckets
         self.ddp_config = ddp_config
 
         if self.ddp_config.use_distributed_optimizer:
-            print("### _ParamAndGradBucketGroup buckets: use_distributed_optimizer")
+            # print("### _ParamAndGradBucketGroup buckets: use_distributed_optimizer")
             self.intra_distributed_optimizer_instance_group = collective_group
             self.intra_distributed_optimizer_instance_size = collective_group_size
             self.intra_distributed_optimizer_instance_rank = torch.distributed.get_rank(
                 group=collective_group
             )
-            print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_group: {}\n".format(torch.distributed.get_process_group_ranks(self.intra_distributed_optimizer_instance_group)))           
-            print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_size: {}\n".format(self.intra_distributed_optimizer_instance_size))
-            print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_rank: {}\n".format(self.intra_distributed_optimizer_instance_rank))
+            # print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_group: {}\n".format(torch.distributed.get_process_group_ranks(self.intra_distributed_optimizer_instance_group)))           
+            # print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_size: {}\n".format(self.intra_distributed_optimizer_instance_size))
+            # print("### _ParamAndGradBucketGroup self.intra_distributed_optimizer_instance_rank: {}\n".format(self.intra_distributed_optimizer_instance_rank))
 
         else:
             self.data_parallel_group = collective_group

@@ -175,6 +175,7 @@ def get_batch(data_iterator):
     # print("### get batch batch: {}\n".format(batch))
 
     # print("### get batch tokens: {}\n labels: {}\n".format(local_tokenizer.batch_decode(batch["tokens"]), local_tokenizer.batch_decode(batch["labels"])))
+    # print("### get batch tokens: {}\n labels: {}\n".format(batch["tokens"], batch["labels"]))
     # print("### get batch tokens len : {}\n labels len: {}\n".format(len(batch["tokens"][0]), len(batch["labels"][0])))
 
     return batch.values()
@@ -337,9 +338,9 @@ def train_valid_test_datasets_provider(train_val_test_num_samples):
         is_dataset_built_on_rank,
         config
     ).build()
-    print("### train_valid_test_datasets_provider train_ds: {}\n".format(train_ds))
-    print("### train_valid_test_datasets_provider valid_ds: {}\n".format(valid_ds))
-    print("### train_valid_test_datasets_provider test_ds: {}\n".format(test_ds))
+    # print("### train_valid_test_datasets_provider train_ds: {}\n".format(train_ds))
+    # print("### train_valid_test_datasets_provider valid_ds: {}\n".format(valid_ds))
+    # print("### train_valid_test_datasets_provider test_ds: {}\n".format(test_ds))
 
     print_rank_0("> finished creating GPT datasets ...")
 

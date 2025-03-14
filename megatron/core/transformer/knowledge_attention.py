@@ -77,7 +77,7 @@ class KnowledgeAttention(MegatronModule, ABC):
         
         self.config.num_attention_heads = self.config.knowledge_block_heads_num
         self.config.kv_channels = self.config.knowledge_block_heads_dim
-        self.config.num_query_groups = None
+        self.config.num_query_groups = self.config.knowledge_block_heads_num
         # print("### kn att after self.config.num_attention_heads:{}\nself.config.kv_channels :{}\n".format(self.config.num_attention_heads, self.config.kv_channels ))
         super().__init__(config=self.config)
         self.layer_number = layer_number

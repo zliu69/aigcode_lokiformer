@@ -201,7 +201,7 @@ class BlendedMegatronDatasetBuilder(object):
                 weights = normalize(weights)
 
             split = self.config.split_matrix
-
+            # print("### _build_blended_dataset_splits spit: {}\n".format(split))
             # Blend consists of a single prefix
             if len(prefixes) == 1 and weights is None:
                 return self._build_megatron_dataset_splits(prefixes[0], split, self.sizes)
@@ -450,7 +450,7 @@ class BlendedMegatronDatasetBuilder(object):
                 if split[i] is not None and synchronize_ranks:
                     torch.distributed.barrier()
             return [None] * len(Split)
-
+        # print("### _build_megatron_dataset_splits dataset_path: {}\n".format(dataset_path))
         # Build the low level dataset
         low_level_dataset = self.cls.build_low_level_dataset(dataset_path, self.config)
         # print("### _build_megatron_dataset_splits low_level_dataset: {}\n".format(low_level_dataset))
