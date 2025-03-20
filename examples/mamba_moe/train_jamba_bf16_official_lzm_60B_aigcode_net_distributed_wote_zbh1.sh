@@ -88,8 +88,8 @@ case "${MODEL_SCALE}" in
         ;;
     "66b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        EXPERT_MODEL_PARALLEL_SIZE=4
-        PIPELINE_MODEL_PARALLEL_SIZE=8
+        EXPERT_MODEL_PARALLEL_SIZE=2
+        PIPELINE_MODEL_PARALLEL_SIZE=16
         NUM_LAYERS=32
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
@@ -127,6 +127,7 @@ export CUDA_DEVICE_MAX_CONNECTIONS=1
 export NCCL_IB_TIMEOUT=19
 export NCCL_IB_QPS_PER_CONNECTION=32
 export NCCL_SOCKET_NTHREADS=8
+# export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # export NCCL_BLOCKING_WAIT=1
 
 # export GPUS_PER_NODE=8
@@ -162,7 +163,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_local_specs_test_66b_wofp8_winf_wirecompute_womoerecompute_wimla_ep4pp8_4n32gpu_gbs512_mbs2_zbh1"
+EXP_NAME="jamba_ofiicial_local_specs_test_66b_wofp8_winf_wirecompute_womoerecompute_wimla_ep2pp16_4n32gpu_gbs512_seq4096_mbs1_zb2p"
 
 GROUP_NAME="mamba_moe_sample_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -180,7 +181,7 @@ mkdir -p ${WANDB_DIR}
 # export TRITON_CACHE_DIR="./triton-cache/"
 # export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
-# SEQ_LEN=4096
+# SEQ_LEN=2048
 SEQ_LEN=4096
 TRAIN_SAMPLES=409600000  # 206b tokens / 4096
 LR_WARMUP_SAMPLES=102400
@@ -259,6 +260,8 @@ GPT_MODEL_ARGS=(
 
     --use-mcore-models
     --no-create-attention-mask-in-dataloader
+
+    --decoder-last-pipeline-num-layers 2
     
 )
 
@@ -310,7 +313,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 2
+    --micro-batch-size 1
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256
@@ -379,8 +382,8 @@ DATA_ARGS=(
 
 EVAL_AND_LOGGING_ARGS=(
     --log-interval 10
-    --save-interval 10000 
-    --eval-interval 100
+    --save-interval 100000
+    --eval-interval 1000
     --save $CHECKPOINT_DIR 
     --load $CHECKPOINT_DIR 
     --eval-iters 32

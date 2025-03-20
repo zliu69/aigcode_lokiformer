@@ -890,21 +890,63 @@ class MambaMoEStackV3(MegatronModule):
             )
         # self.tp_only_amax_red = config.tp_only_amax_red
 
-        self.apply(partial(_init_weights, n_layer=self.config.num_layers))
+        self.apply(partial(_init_weights, n_layer=self.config.num_layers, n_residuals_per_layer=2))
 
     def _select_layers_for_pipeline_parallel(self, layer_type_list):
         pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
+        pipeline_rank_total = parallel_state.get_pipeline_model_parallel_world_size()
+        num_layers = self.config.num_layers
+        num_layers_first_satge = 0
+        num_layers_last_stage = 0
+        if self.config.num_layers_in_first_pipeline_stage:
+            num_layers = num_layers - self.config.num_layers_in_first_pipeline_stage
+            pipeline_rank_total = pipeline_rank_total - 1
+            # pipeline_rank = pipeline_rank -1
+            num_layers_first_satge = self.config.num_layers_in_first_pipeline_stage
+        if self.config.num_layers_in_last_pipeline_stage:
+            num_layers = num_layers - self.config.num_layers_in_last_pipeline_stage
+            pipeline_rank_total = pipeline_rank_total - 1
+
+            num_layers_last_stage = self.config.num_layers_in_last_pipeline_stage
+
+        num_layers_loal_rank = 0
+        if parallel_state.is_pipeline_last_stage() and num_layers_last_stage != 0:
+            num_layers_loal_rank = num_layers_last_stage
+        elif parallel_state.is_pipeline_first_stage() and num_layers_first_satge != 0:
+            num_layers_loal_rank = num_layers_first_satge
+        # else:
         num_layers_per_pipeline_rank = (
-            self.config.num_layers // parallel_state.get_pipeline_model_parallel_world_size()
+            num_layers // pipeline_rank_total
         )
+            
 
         assert parallel_state.get_virtual_pipeline_model_parallel_world_size() is None, (
             "The Mamba hybrid model does not currently support "
             "virtual/interleaved pipeline parallelism"
         )
-
-        offset = pipeline_rank * num_layers_per_pipeline_rank
-        selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_rank]
+        if parallel_state.is_pipeline_first_stage():
+            offset = 0
+            selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
+        elif not parallel_state.is_pipeline_first_stage():
+            if num_layers_first_satge != 0:
+                offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+            else:
+                offset = num_layers_per_pipeline_rank * pipeline_rank
+            selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_rank]
+        else:
+            if num_layers_first_satge != 0:
+                offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+            else:
+                offset = num_layers_per_pipeline_rank * pipeline_rank
+            selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
+        # if pipeline_rank < 0:
+        #     offset = 0
+        #     selected_list = layer_type_list[offset : offset + num_layers_loal_rank]
+        # else:
+        #     offset = pipeline_rank * num_layers_per_pipeline_rank
+        #     if num_layers_first_satge != 0:
+        #         offset = offset + num_layers_first_satge
+        #     selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_rank if num_layers_loal_rank != 0 else offset + num_layers_loal_rank]
 
         return offset, selected_list
 

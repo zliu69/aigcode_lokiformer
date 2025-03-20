@@ -402,6 +402,20 @@ def validate_args(args, defaults={}):
                     
                 assert num_layers % args.transformer_pipeline_model_parallel_size == 0, \
                     'Number of layers should be divisible by the pipeline-model-parallel size'
+                
+        else:
+            if args.num_layers is not None:
+                num_layers = args.num_layers
+                transformer_pipeline_model_parallel_size = args.transformer_pipeline_model_parallel_size
+                if args.decoder_first_pipeline_num_layers:
+                    num_layers -= args.decoder_first_pipeline_num_layers
+                    transformer_pipeline_model_parallel_size -= 1
+                if args.decoder_last_pipeline_num_layers:
+                    num_layers -= args.decoder_last_pipeline_num_layers
+                    transformer_pipeline_model_parallel_size -= 1
+                assert num_layers % transformer_pipeline_model_parallel_size == 0, \
+                    'Number of layers should be divisible by the pipeline-model-parallel size'
+                
 
     print("Virtual model parallel size ", args.virtual_pipeline_model_parallel_size)
     if args.overlap_param_gather:

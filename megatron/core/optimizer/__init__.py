@@ -83,8 +83,11 @@ def _get_param_groups(
     # Map (wd_mult, lr_mult, is_expert_parallel, is_decoupled_lr) to params.
     params_map = {}
     for model_chunk in model_chunks:
+        # print("### _get_param_groups global_rank: {}, model_chunk: {}\n".format(torch.distributed.get_rank(), model_chunk))
         for name, param in model_chunk.named_parameters():
+            # print("### _get_param_groups global_rank: {}, name: {}, param:{}, param.requires_grad: {}\n".format(torch.distributed.get_rank(), name, param, param.requires_grad))
             if not param.requires_grad:
+                # print("============ no requires_grad name: {}, param: {}\n".format(name, param))
                 continue
 
             is_expert_parallel = not getattr(param, 'allreduce', True)
@@ -120,6 +123,7 @@ def _get_param_groups(
             key = (wd_mult, _lr_mult, is_expert_parallel, is_decoupled_lr)
             if key not in params_map:
                 params_map[key] = []
+            # print("### _get_param_groups global_rank: {}, params_map key: {}, v: {}\n".format(torch.distributed.get_rank(), key, param))
             params_map[key].append(param)
 
     param_groups = []
