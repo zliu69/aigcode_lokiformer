@@ -797,7 +797,7 @@ def dummy_train_step(data_iterator):
 
 
 def train_step(forward_step_func, data_iterator,
-               model, optimizer, opt_param_scheduler, config):
+               model, optimizer, opt_param_scheduler, config, no_optimizer_post_validation=True):
     """Single training step."""
     args = get_args()
     timers = get_timers()
@@ -836,7 +836,21 @@ def train_step(forward_step_func, data_iterator,
     # Update parameters.
 
     timers('optimizer', log_level=1).start(barrier=args.barrier_with_L1_time)
-    update_successful, grad_norm, num_zeros_in_grad = optimizer.step()
+    if args.enable_zero_bubble and args.enable_optimizer_post_validation:
+        from megatron.core.pipeline_parallel.zb_schedules import get_zb_scheduler_instance
+        zb_scheduler = get_zb_scheduler_instance()
+        if optimizer.post_validation_enabled and not no_optimizer_post_validation:
+            optimizer.pre_step(args, timers)
+            zb_scheduler.optimizer = optimizer
+            assert not zb_scheduler.is_first_run and zb_scheduler.do_post_validation
+            update_successful, grad_norm, num_zeros_in_grad = forward_backward_func()
+            # Here num_zeros_in_grad is a fake name, representing for optimizer_rollback
+        else:
+            update_successful, grad_norm, num_zeros_in_grad = optimizer.step(args, timers)
+            zb_scheduler.is_first_run = True
+        optimizer.record_grad_norm(grad_norm)
+    else:
+        update_successful, grad_norm, num_zeros_in_grad = optimizer.step()
     timers('optimizer').stop()
 
     # when freezing sub-models we may have a mixture of successful and unsucessful ranks,

@@ -29,6 +29,7 @@ from megatron.core.transformer.utils import sharded_state_dict_default
 from megatron.core.utils import make_viewless_tensor
 from megatron.core.packed_seq_params import PackedSeqParams
 from megatron.core.fusions.fused_layer_norm import FusedLayerNorm
+from megatron.training.global_vars import get_args
 
 try:
     from megatron.core.extensions.transformer_engine import (
@@ -863,7 +864,7 @@ class MambaMoEStackV3(MegatronModule):
                 #     skip_next = True
                 # else:
                 layer = build_module(
-                    submodules.transformer_layer, config=self.config, layer_number=i + 1,
+                    submodules.transformer_layer, config=self.config, layer_number=i + 1 + pp_layer_offset,
                 )
             # elif layer_type == LayerSymbols.MLP:
             #     print("submodules.mlp_layer", submodules.mlp_layer)
@@ -893,52 +894,134 @@ class MambaMoEStackV3(MegatronModule):
         self.apply(partial(_init_weights, n_layer=self.config.num_layers, n_residuals_per_layer=2))
 
     def _select_layers_for_pipeline_parallel(self, layer_type_list):
-        pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
-        pipeline_rank_total = parallel_state.get_pipeline_model_parallel_world_size()
-        num_layers = self.config.num_layers
-        num_layers_first_satge = 0
-        num_layers_last_stage = 0
-        if self.config.num_layers_in_first_pipeline_stage:
-            num_layers = num_layers - self.config.num_layers_in_first_pipeline_stage
-            pipeline_rank_total = pipeline_rank_total - 1
-            # pipeline_rank = pipeline_rank -1
-            num_layers_first_satge = self.config.num_layers_in_first_pipeline_stage
-        if self.config.num_layers_in_last_pipeline_stage:
-            num_layers = num_layers - self.config.num_layers_in_last_pipeline_stage
-            pipeline_rank_total = pipeline_rank_total - 1
+        if self.config.virtual_pipeline_model_parallel_size is not None and self.config.zero_bubble_v_schedule:
+            assert self.config.virtual_pipeline_model_parallel_size == 2
+            pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
+            pipeline_rank_total = parallel_state.get_pipeline_model_parallel_world_size() 
+            pipeline_stage_total = pipeline_rank_total * 2
+            num_layers = self.config.num_layers
+            num_layers_first_satge = 0
+            num_layers_last_stage = 0
+            if self.config.num_layers_in_first_pipeline_stage:
+                num_layers = num_layers - self.config.num_layers_in_first_pipeline_stage
+                pipeline_stage_total = pipeline_stage_total - 1
+                # pipeline_rank = pipeline_rank -1
+                num_layers_first_satge = self.config.num_layers_in_first_pipeline_stage
+            if self.config.num_layers_in_last_pipeline_stage:
+                num_layers = num_layers - self.config.num_layers_in_last_pipeline_stage
+                pipeline_stage_total = pipeline_stage_total - 1
 
-            num_layers_last_stage = self.config.num_layers_in_last_pipeline_stage
+                num_layers_last_stage = self.config.num_layers_in_last_pipeline_stage
 
-        num_layers_loal_rank = 0
-        if parallel_state.is_pipeline_last_stage() and num_layers_last_stage != 0:
-            num_layers_loal_rank = num_layers_last_stage
-        elif parallel_state.is_pipeline_first_stage() and num_layers_first_satge != 0:
-            num_layers_loal_rank = num_layers_first_satge
-        # else:
-        num_layers_per_pipeline_rank = (
-            num_layers // pipeline_rank_total
-        )
+            num_layers_local_stage = 0
+            if parallel_state.is_pipeline_last_stage() and num_layers_last_stage != 0:
+                num_layers_local_stage = num_layers_last_stage
+            elif parallel_state.is_pipeline_first_stage() and num_layers_first_satge != 0:
+                num_layers_local_stage = num_layers_first_satge
+            # else:
+            assert num_layers % pipeline_stage_total == 0, "Number of layers excluded first and last stage must be divisible by pipeline stages except first and last stage."
+            num_layers_per_pipeline_stage = (
+                num_layers // pipeline_stage_total
+            )
+
+            # self.num_layers = self.num_layers // self.config.virtual_pipeline_model_parallel_size
+            # With 8 layers, 2 stages, and 4 model chunks, we want an assignment of
+            # layers to stages like (each list is a model chunk):
+            # Stage 0: [0]  [2]  [4]  [6]
+            # Stage 1: [1]  [3]  [5]  [7]
+            # With 8 layers, 2 stages, and 2 virtual stages, we want an assignment of
+            # layers to stages like (each list is a model chunk):
+            # Stage 0: [0, 1]  [4, 5]
+            # Stage 1: [2, 3]  [6, 7]
+            # offset = parallel_state.get_virtual_pipeline_model_parallel_rank() * (
+            #     self.config.num_layers // self.config.virtual_pipeline_model_parallel_size) + \
+            #     (parallel_state.get_pipeline_model_parallel_rank() * self.num_layers)
+
+            if parallel_state.is_pipeline_first_stage():
+                offset = 0
+                selected_list = layer_type_list[offset : offset + num_layers_local_stage if num_layers_local_stage != 0 else offset + num_layers_per_pipeline_stage]
+            elif not parallel_state.is_pipeline_first_stage():
+                if parallel_state.get_virtual_pipeline_model_parallel_rank() == 0:
+                    if num_layers_first_satge != 0:
+                        offset = num_layers_per_pipeline_stage * (pipeline_rank - 1) + num_layers_first_satge
+                    else:
+                        offset = num_layers_per_pipeline_stage * pipeline_rank
+                else:
+                    if num_layers_first_satge != 0:
+                        offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 2) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                    else:
+                        offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+
+                selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_stage]
+                    # offset = self.config.num_layers - (pipeline_rank + 1) * self.num_layers
+            else:
+                if num_layers_first_satge != 0:
+                    offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 2) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                else:
+                    offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+
+                selected_list = layer_type_list[offset : offset + num_layers_local_stage if num_layers_local_stage != 0 else offset + num_layers_per_pipeline_stage]
             
 
-        assert parallel_state.get_virtual_pipeline_model_parallel_world_size() is None, (
-            "The Mamba hybrid model does not currently support "
-            "virtual/interleaved pipeline parallelism"
-        )
-        if parallel_state.is_pipeline_first_stage():
-            offset = 0
-            selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
-        elif not parallel_state.is_pipeline_first_stage():
-            if num_layers_first_satge != 0:
-                offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
-            else:
-                offset = num_layers_per_pipeline_rank * pipeline_rank
-            selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_rank]
+            #     if num_layers_first_satge != 0:
+            #         offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+            #     else:
+            #         offset = num_layers_per_pipeline_rank * pipeline_rank
+            #     selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
+
+            # assert self.config.virtual_pipeline_model_parallel_size == 2
+            # if parallel_state.get_virtual_pipeline_model_parallel_rank() == 0:
+            #     offset = parallel_state.get_pipeline_model_parallel_rank() * num_layers_per_pipeline_stage
+            # else:
+            #     offset = self.config.num_layers - (parallel_state.get_pipeline_model_parallel_rank() + 1) * self.num_layers
+
         else:
-            if num_layers_first_satge != 0:
-                offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+            pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
+            pipeline_rank_total = parallel_state.get_pipeline_model_parallel_world_size()
+            num_layers = self.config.num_layers
+            num_layers_first_satge = 0
+            num_layers_last_stage = 0
+            if self.config.num_layers_in_first_pipeline_stage:
+                num_layers = num_layers - self.config.num_layers_in_first_pipeline_stage
+                pipeline_rank_total = pipeline_rank_total - 1
+                # pipeline_rank = pipeline_rank -1
+                num_layers_first_satge = self.config.num_layers_in_first_pipeline_stage
+            if self.config.num_layers_in_last_pipeline_stage:
+                num_layers = num_layers - self.config.num_layers_in_last_pipeline_stage
+                pipeline_rank_total = pipeline_rank_total - 1
+
+                num_layers_last_stage = self.config.num_layers_in_last_pipeline_stage
+
+            num_layers_loal_rank = 0
+            if parallel_state.is_pipeline_last_stage() and num_layers_last_stage != 0:
+                num_layers_loal_rank = num_layers_last_stage
+            elif parallel_state.is_pipeline_first_stage() and num_layers_first_satge != 0:
+                num_layers_loal_rank = num_layers_first_satge
+            # else:
+            num_layers_per_pipeline_rank = (
+                num_layers // pipeline_rank_total
+            )
+                
+
+            assert parallel_state.get_virtual_pipeline_model_parallel_world_size() is None, (
+                "The Mamba hybrid model does not currently support "
+                "virtual/interleaved pipeline parallelism"
+            )
+            if parallel_state.is_pipeline_first_stage():
+                offset = 0
+                selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
+            elif not parallel_state.is_pipeline_last_stage():
+                if num_layers_first_satge != 0:
+                    offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+                else:
+                    offset = num_layers_per_pipeline_rank * pipeline_rank
+                selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_rank]
             else:
-                offset = num_layers_per_pipeline_rank * pipeline_rank
-            selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
+                if num_layers_first_satge != 0:
+                    offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+                else:
+                    offset = num_layers_per_pipeline_rank * pipeline_rank
+                selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
         # if pipeline_rank < 0:
         #     offset = 0
         #     selected_list = layer_type_list[offset : offset + num_layers_loal_rank]
@@ -1080,6 +1163,8 @@ class MambaMoEStackV3(MegatronModule):
         if not self.pre_process:
             # See set_input_tensor()
             hidden_states = self.input_tensor
+            # print("### stackV3 forward input_tensor: {}\n".format(hidden_states))
+
 
         if inference_params:
             # NOTE(bnorick): match InferenceParams attributes for mamba_ssm.utils.generation.InferenceParams,
@@ -1121,6 +1206,7 @@ class MambaMoEStackV3(MegatronModule):
         # with rng_context, fp8_context:
             # Forward pass.
         if self.config.recompute_granularity == 'full' and self.training:
+            # print("### stackV3 forward enter recompute_granularity==full")
             hidden_states = self._checkpointed_forward(
                 hidden_states=hidden_states,
                 attention_mask=attention_mask,
@@ -1138,6 +1224,10 @@ class MambaMoEStackV3(MegatronModule):
                 #     inference_params=inference_params,
                 #     rotary_pos_emb=rotary_pos_emb,
                 # )
+                            
+                            
+                # print("### stackV3 forward enter normal forward idx: {}, layer_num: {}, layer: {}".format(idx, layer.layer_number, layer))
+
                 hidden_states, context = layer(
                     hidden_states=hidden_states,
                     attention_mask=attention_mask,
@@ -1148,73 +1238,15 @@ class MambaMoEStackV3(MegatronModule):
                     inference_params=inference_params,
                     packed_seq_params=packed_seq_params,
                 )
-            # for l_no, layer in enumerate(self.layers):
-            #     with self.offload_context:
-            #         layer.use_cudagraph = True
-            #         if (len(self.cuda_graphs) == 0) or (not self.training):
-            #             hidden_states, context = layer(
-            #                 hidden_states=hidden_states,
-            #                 attention_mask=attention_mask,
-            #                 context=context,
-            #                 context_mask=context_mask,
-            #                 rotary_pos_emb=rotary_pos_emb,
-            #                 rotary_pos_cos=rotary_pos_cos,
-            #                 rotary_pos_sin=rotary_pos_sin,
-            #                 attention_bias=attention_bias,
-            #                 inference_params=inference_params,
-            #                 packed_seq_params=packed_seq_params,
-            #                 sequence_len_offset=sequence_len_offset,
-            #             )
-            #         else:
-            #             # CUDA graph replay for layer `l_no` and microbatch
-            #             # `self.current_microbatch`. TransformerEngine versions>=1.10
-            #             # allow keyword arguments with CUDA graph. However, CUDA graph
-            #             # acccepts only Tensor inputs and Tensor outputs. Hence,
-            #             # `inference_params` and `packed_seq_params` are excluded from
-            #             # input list while output is limited to `hidden_states`.
-            #             cg_index = self.current_microbatch % len(self.cuda_graphs[l_no])
-            #             assert not any(
-            #                 [inference_params, packed_seq_params]
-            #             ), "CUDA graph accepts only Tensor inputs."
-            #             optional_inputs = self.get_cuda_graph_optional_args(
-            #                 attention_mask,
-            #                 context,
-            #                 context_mask,
-            #                 rotary_pos_emb,
-            #                 attention_bias,
-            #                 inference_params,
-            #                 packed_seq_params,
-            #             )
-            #             hidden_states = self.cuda_graphs[l_no][cg_index](
-            #                 hidden_states, **optional_inputs
-            #             )
 
-            #     if (
-            #         torch.is_grad_enabled()
-            #         and self.config.cpu_offloading
-            #         and self.group_prefetch_offload_commit_async is not None
-            #     ):
-            #         hidden_states = self.group_prefetch_offload_commit_async(hidden_states)
+                # print("### stackV3 forward enter normal forward idx: {}, layer_num: {}, output: {}".format(idx, layer.layer_number, hidden_states))
 
-    
 
-        # hidden_states,
-        # attention_mask=None,
-        # context=None,
-        # context_mask=None,
-        # rotary_pos_emb=None,
-        # rotary_pos_cos=None,
-        # rotary_pos_sin=None,
-        # attention_bias=None,
-        # inference_params=None,
-        # packed_seq_params=None,
-        # sequence_len_offset=None,
-
-            # The attention layer (currently a simplified transformer layer)
-            # outputs a tuple of (hidden_states, context). Context is intended
-            # for cross-attention, and is not needed in our model.
-            if isinstance(hidden_states, tuple):
-                hidden_states = hidden_states[0]
+                # The attention layer (currently a simplified transformer layer)
+                # outputs a tuple of (hidden_states, context). Context is intended
+                # for cross-attention, and is not needed in our model.
+                if isinstance(hidden_states, tuple):
+                    hidden_states = hidden_states[0]
 
         # Final layer norm.
         if self.post_process and self.post_layer_norm:

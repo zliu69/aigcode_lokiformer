@@ -21,6 +21,10 @@ from megatron.core.transformer.multi_latent_attention_v2 import (
     MLASelfAttentionV2,
     # MLASelfAttentionSubmodules,
 )
+from megatron.core.transformer.multi_latent_attention_local import (
+    MLASelfAttentionV3,
+    # MLASelfAttentionSubmodules,
+)
 
 
 def get_transformer_layer_offset_v2(config: TransformerConfig):
@@ -264,7 +268,8 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
             self.cudagraph_manager = CudaGraphManager(config)
 
         self.submodules_config = submodules
-        self.layer_number = layer_number + get_transformer_layer_offset_v2(self.config)
+        # self.layer_number = layer_number + get_transformer_layer_offset_v2(self.config)
+        self.layer_number = layer_number
         self.hidden_dropout = config.hidden_dropout if hidden_dropout is None else hidden_dropout
 
         # [Module 0: Input Conv] Optional Conv on the input data
@@ -460,18 +465,30 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
 
         # Residual connection.
         residual = hidden_states
+        # print("### transformerlayerV2 forward enter normal forward hidden_states: {}, layer_num: {}".format(hidden_states, self.layer_number))
 
         # Convolution for attention input.
-        if self.conv1d:
-            # if causal_conv1d_fn is None:
-            hidden_states = self.conv1d(hidden_states.permute(1, 2, 0))[:, :, :-(self.config.conv_attention_kernel_size - 1)].permute(2, 0, 1).contiguous()
+        # print("### transformerlayerV2 forward enter conv1d : {}, layer_num: {}".format(self.conv1d, self.layer_number))
 
+        if self.conv1d:
+            # print("### transformerlayerV2 forward enter conv1d normal forward hidden_states: {}, layer_num: {}".format(hidden_states, self.layer_number))
+            # if causal_conv1d_fn is None:
+
+            hidden_states = self.conv1d(hidden_states.permute(1, 2, 0))[:, :, :-(self.config.conv_attention_kernel_size - 1)].permute(2, 0, 1).contiguous()
+            # print("### transformerlayerV2 forward finish conv1d normal forward hidden_states: {}, layer_num: {}".format(hidden_states, self.layer_number))
 
         # Optional Input Layer norm
+        # print("### transformerlayerV2 forward enter input_layernorm_output normal forward self.input_layernorm: {}, layer_num: {}".format(self.input_layernorm, self.layer_number))
+
         input_layernorm_output = self.input_layernorm(hidden_states)
+        # print("### transformerlayerV2 forward finish input_layernorm_output normal forward hidden_states: {}, layer_num: {}".format(input_layernorm_output, self.layer_number))
 
         # Self attention.
-        if isinstance(self.self_attention, MLASelfAttentionV2):
+        # print("### transformerlayerV2 isinstance(self.self_attention, MLASelfAttentionV2) or isinstance(self.self_attention, MLASelfAttentionV3): {}, layer_num: {}".format((isinstance(self.self_attention, MLASelfAttentionV2) or isinstance(self.self_attention, MLASelfAttentionV3)), self.layer_number))
+
+        if isinstance(self.self_attention, MLASelfAttentionV2) or isinstance(self.self_attention, MLASelfAttentionV3):
+            # print("### transformerlayerV2 (self.config.knowledge_block_freq is not None and self.knowledge_attention is not None) : {}, layer_num: {}".format(((self.config.knowledge_block_freq is not None and self.knowledge_attention is not None)), self.layer_number))
+
             if (self.config.knowledge_block_freq is not None 
                 and self.knowledge_attention is not None 
                 # and (
@@ -482,6 +499,8 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
                 #             (self.layer_number == self.config.knowledge_block_start_layer_idx) 
                 #         )
                 ):
+                # print("### transformerlayerV2 forward enter mlav3 forward, layer_num: {}".format(self.layer_number))
+
                 attention_output_with_bias, kv_compressed = self.self_attention(
                     input_layernorm_output,
                     attention_mask=attention_mask,
@@ -492,7 +511,11 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
                     attention_bias=attention_bias,
                     packed_seq_params=packed_seq_params,
                 )
+                # print("### transformerlayerV2 forward finish mlav3 forward, layer_num: {}".format(self.layer_number))
+
             else:
+                # print("### transformerlayerV2 forward enter mlav3 wo kn block forward, layer_num: {}".format(self.layer_number))
+
                 attention_output_with_bias, _ = self.self_attention(
                     input_layernorm_output,
                     attention_mask=attention_mask,
@@ -504,8 +527,13 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
                     packed_seq_params=packed_seq_params,
                 )
                 kv_compressed = None
-            
+                
+                # print("### transformerlayerV2 forward finish mlav3 wo kn block forward, layer_num: {}".format(self.layer_number))
+
         else:
+            
+            # print("### transformerlayerV2 forward enter  normal self att wo kn block forward, layer_num: {}".format(self.layer_number))
+
             attention_output_with_bias = self.self_attention(
                 input_layernorm_output,
                 attention_mask=attention_mask,
@@ -519,18 +547,29 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
             )
             kv_compressed = None
 
+            # print("### transformerlayerV2 forward finish  normal self att wo kn block forward, layer_num: {}".format(self.layer_number))
+
+        
+        
+        # print("### transformerlayerV2 forward finish self att normal or mlav2v3 forward hidden_states: {}, layer_num: {}".format(attention_output_with_bias, self.layer_number))
+
         # TODO: could we move `bias_dropout_add_exec_handler` itself
         # inside the module provided in the `bias_dropout_add_spec` module?
         with self.bias_dropout_add_exec_handler():
             hidden_states = self.self_attn_bda(self.training, self.config.bias_dropout_fusion)(
                 attention_output_with_bias, residual, self.hidden_dropout
             )
+                
+                
+        # print("### transformerlayerV2 forward finish self_attn_bda forward hidden_states: {}, layer_num: {}".format(attention_output_with_bias, self.layer_number))
 
         # Residual connection.
         residual = hidden_states
 
         # Optional Layer norm after self-attention
         pre_cross_attn_layernorm_output = self.pre_cross_attn_layernorm(hidden_states)
+                
+        # print("### transformerlayerV2 forward finish pre_cross_attn_layernorm forward hidden_states: {}, layer_num: {}".format(pre_cross_attn_layernorm_output, self.layer_number))
 
         # Cross attention.
         attention_output_with_bias = self.cross_attention(
@@ -539,6 +578,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
             key_value_states=context,
             inference_params=inference_params,
         )
+        # print("### transformerlayerV2 forward finish cross_attention forward hidden_states: {}, layer_num: {}".format(attention_output_with_bias, self.layer_number))
 
         if isinstance(attention_output_with_bias, dict) and "context" in attention_output_with_bias:
             context = attention_output_with_bias["context"]
@@ -549,23 +589,32 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
             hidden_states = self.cross_attn_bda(self.training, self.config.bias_dropout_fusion)(
                 attention_output_with_bias, residual, self.hidden_dropout
             )
+        # print("### transformerlayerV2 forward finish cross_attn_bda forward hidden_states: {}, layer_num: {}".format(hidden_states, self.layer_number))
 
         # Residual connection.
         residual = hidden_states
 
         # Optional Layer norm post the cross-attention.
         pre_mlp_layernorm_output = self.pre_mlp_layernorm(hidden_states)
+        # print("### transformerlayerV2 forward finish pre_mlp_layernorm forward hidden_states: {}, layer_num: {}".format(pre_mlp_layernorm_output, self.layer_number))
 
         # Knowledge Layer before moe/mlp
         if self.knowledge_attention is not None and kv_compressed is not None:
+            # print("### transformerlayerV2 forward enter knowledge_attention forward, layer_num: {}".format(self.layer_number))
+
             knowledge_output_with_bias = self.knowledge_attention(kv_compressed)
             with self.bias_dropout_add_exec_handler():
                 pre_mlp_layernorm_output = self.knowledge_attn_bda(self.training, self.config.bias_dropout_fusion)(
                     knowledge_output_with_bias, pre_mlp_layernorm_output, self.hidden_dropout
                 )
+            # print("### transformerlayerV2 forward finish knowledge_attention forward, layer_num: {}".format(self.layer_number))
+
+                
+        # print("### transformerlayerV2 before mlp/moe forward hidden_states: {}, layer_num: {}, self.mlp: {}\n".format(pre_mlp_layernorm_output, self.layer_number, self.mlp))
 
         # MLP.
         mlp_output_with_bias = self.mlp(pre_mlp_layernorm_output)
+        # print("### transformerlayerV2 finish mlp/moe forward hidden_states: {}, layer_num: {}\n".format(mlp_output_with_bias, self.layer_number))
 
         # TODO: could we move `bias_dropout_add_exec_handler` itself
         # inside the module provided in the `bias_dropout_add_spec` module?
@@ -573,6 +622,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
             hidden_states = self.mlp_bda(self.training, self.config.bias_dropout_fusion)(
                 mlp_output_with_bias, residual, self.hidden_dropout
             )
+        # print("### transformerlayerV2 finish mlp/moe mlp_bda forward hidden_states: {}, layer_num: {}\n".format(mlp_output_with_bias, self.layer_number))
 
         # Jit compiled function creates 'view' tensor. This tensor
         # potentially gets saved in the MPU checkpoint function context,
@@ -583,6 +633,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
         output = make_viewless_tensor(
             inp=hidden_states, requires_grad=hidden_states.requires_grad, keep_graph=True
         )
+        # print("### transformerlayerV2 forward finish mlp forward, layer_num: {}, output: {}".format(self.layer_number, output))
 
         # CUDA graph requires returned values to be Tensors
         if self.config.external_cuda_graph and self.training:

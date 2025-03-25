@@ -124,15 +124,26 @@ class MoELayer(BaseMoELayer):
                 "During training, performance may degrade if MoE and tensor parallelism"
                 "are enabled without also enabling sequence parallelism."
             )
+        # print("### MoE Layer enter forward hidden_states: {}, layer_num: {}\n".format(hidden_states, self.layer_number))
 
         # process MoE
         def custom_forward(hidden_states):
+            # print("### MoE Layer enter custom_forward hidden_states: {}, layer_num: {}\n".format(hidden_states, self.layer_number))
+
             probs, routing_map = self.router(hidden_states)
+            # print("### MoE Layer finish custom_forward routing probs: {}, routing_map: {}, layer_num: {}\n".format( probs, routing_map, self.layer_number))
+
             (dispatched_input, tokens_per_expert) = self.token_dispatcher.token_permutation(
                 hidden_states, probs, routing_map
             )
+            # print("### MoE Layer finish custom_forward dispatch dispatched_input: {}, tokens_per_expert: {}, layer_num: {}\n".format( dispatched_input, tokens_per_expert, self.layer_number))
+
             expert_output, mlp_bias = self.experts(dispatched_input, tokens_per_expert)
+            # print("### MoE Layer finish custom_forward experts expert_output: {}, layer_num: {}\n".format( expert_output, self.layer_number))
+
             output, mlp_bias = self.token_dispatcher.token_unpermutation(expert_output, mlp_bias)
+            # print("### MoE Layer finish custom_forward experts token_unpermutation output: {}, layer_num: {}\n".format( output, self.layer_number))
+
             if self.use_shared_expert and not self.shared_expert_overlap:
                 # if shared_expert_overlap is True, the expert calculation happens in
                 # the token_dispatcher to overlap communications and computations

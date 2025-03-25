@@ -212,18 +212,27 @@ class GroupedMLP(MegatronModule):
 
     def forward(self, permuted_local_hidden_states: torch.Tensor, tokens_per_expert: torch.Tensor):
         """Forward step of the GroupedMLP."""
+        # print("### GroupedMLP enter permuted_local_hidden_states: {}, tokens_per_expert: {}, permuted_local_hidden_states.nelement() != 0: {}\n".format(permuted_local_hidden_states, tokens_per_expert, (permuted_local_hidden_states.nelement() != 0)))
+
         if permuted_local_hidden_states.nelement() != 0:
             # Reshape the weights for the grouped GEMMs.
             w1 = self.weight1.view(self.num_local_experts, self.config.hidden_size, -1)
             w2 = self.weight2.view(self.num_local_experts, -1, self.config.hidden_size)
+                    
+            # print("### GroupedMLP enter before gg.ops.gmm w1: {}\n".format(w1))
 
             fc1_output = gg.ops.gmm(
                 permuted_local_hidden_states, w1, tokens_per_expert, trans_b=False
             )
+            
+            # print("### GroupedMLP enter before fc1_output: {}\n".format(fc1_output))
 
             intermediate_parallel = self.activation_func(fc1_output)
+            # print("### GroupedMLP enter before gg.ops.gmm w2: {}, intermediate_parallel: {}\n".format(w2, intermediate_parallel))
 
             fc2_output = gg.ops.gmm(intermediate_parallel, w2, tokens_per_expert, trans_b=False)
+            # print("### GroupedMLP enter finish gg.ops.gmm w2 fc2_output: {}\n".format( fc2_output))
+
         else:
             # No token is allocated for local experts.
             assert torch.count_nonzero(tokens_per_expert) == 0

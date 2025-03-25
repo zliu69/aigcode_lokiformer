@@ -491,6 +491,39 @@ class TransformerConfig(ModelParallelConfig):
     inference_rng_tracker: bool = False
     """ Whether we should instantiate a separate RNG tracker for inference. """
 
+    ####################
+    # zerobubble
+    ####################
+    zero_bubble_pipeline_timers_start_iter: int = 100
+    """ The starting iteration that start timers for auto scheduling of zero-bubble pipeline parallel """
+
+    zero_bubble_pipeline_timers_end_iter: int = 110
+    """ The ending iteration that stop timers for auto scheduling of zero-bubble pipeline parallel """
+
+    zero_bubble_max_pending_backward: str = "auto"
+    """ Maximum number of pending backward for zero-bubble. E.g. when number of stages are 8, setting to 16 will use zb2p and setting to 8 will use zb1p. Setting to auto will enable adaptive memory limit """
+
+    zero_bubble_adaptive_memory_limit_percentile: int = 85
+    """ Adaptively set the memory limit of ZB schedules so all pytorch mem allocations will use up to this percentile of total GPU memory. Currently ZBV is not supported. """
+
+    enable_optimizer_post_validation: bool = False
+    """ Enable post validation for optimizer step """
+
+    enable_exactly_numeric_match: bool = False
+    """ Whether to make optimizer post validation exactly numeric match baseline """
+
+    enable_zero_bubble: bool = False
+    """ Use zero bubble pipeline. """
+
+    zero_bubble_v_schedule: bool = False
+    """ Use zero bubble v schedule pipeline. This method achieves zero-bubble without more memory overhead """
+
+    zero_bubble_v_schedule_mem_setup: str = 'zb'
+    """ Use zero bubble v schedule pipeline with memory setup. """
+
+    allow_padding_num_layers: bool = False
+    """ Allow padding num_layers for pipeline parallelism """
+
     def __post_init__(self):
         """Python dataclass method that is used to modify attributes after initialization.
         See https://docs.python.org/3/library/dataclasses.html#post-init-processing for more
@@ -635,69 +668,71 @@ class TransformerConfig(ModelParallelConfig):
                 'and account_for_loss_in_pipeline_split'
             )
 
-        if (
-            self.num_layers_in_first_pipeline_stage is not None
-            or self.num_layers_in_last_pipeline_stage is not None
-        ):
-            pipeline_parallel_size = self.pipeline_model_parallel_size
-            num_layers = self.num_layers
 
-            if self.num_layers_in_first_pipeline_stage is not None:
-                if self.num_layers_in_first_pipeline_stage <= 0:
-                    raise ValueError('num_layers_in_first_pipeline_stage must be larger than 0')
+        if not self.zero_bubble_v_schedule:
+            if (
+                self.num_layers_in_first_pipeline_stage is not None
+                or self.num_layers_in_last_pipeline_stage is not None
+            ):
+                pipeline_parallel_size = self.pipeline_model_parallel_size
+                num_layers = self.num_layers
 
-                if self.virtual_pipeline_model_parallel_size is not None:
-                    if (
-                        self.num_layers_in_first_pipeline_stage
-                        % self.virtual_pipeline_model_parallel_size
-                        != 0
-                    ):
-                        raise ValueError(
-                            f'number of layers at first stage: '
-                            f'{self.num_layers_in_first_pipeline_stage}'
-                            f'must be divisible by virtual pipeline'
-                            f'parallel degree {self.virtual_pipeline_model_parallel_size}'
-                        )
-                num_layers -= self.num_layers_in_first_pipeline_stage
-                pipeline_parallel_size -= 1
+                if self.num_layers_in_first_pipeline_stage is not None:
+                    if self.num_layers_in_first_pipeline_stage <= 0:
+                        raise ValueError('num_layers_in_first_pipeline_stage must be larger than 0')
 
-            if self.num_layers_in_last_pipeline_stage is not None:
-                if self.num_layers_in_last_pipeline_stage <= 0:
-                    raise ValueError('num_layers_in_last_pipeline_stage must be larger than 0')
+                    if self.virtual_pipeline_model_parallel_size is not None:
+                        if (
+                            self.num_layers_in_first_pipeline_stage
+                            % self.virtual_pipeline_model_parallel_size
+                            != 0
+                        ):
+                            raise ValueError(
+                                f'number of layers at first stage: '
+                                f'{self.num_layers_in_first_pipeline_stage}'
+                                f'must be divisible by virtual pipeline'
+                                f'parallel degree {self.virtual_pipeline_model_parallel_size}'
+                            )
+                    num_layers -= self.num_layers_in_first_pipeline_stage
+                    pipeline_parallel_size -= 1
 
-                if self.virtual_pipeline_model_parallel_size is not None:
-                    if (
-                        self.num_layers_in_last_pipeline_stage
-                        % self.virtual_pipeline_model_parallel_size
-                        != 0
-                    ):
-                        raise ValueError(
-                            f'number of layers at last stage: '
-                            f'{self.num_layers_in_last_pipeline_stage}'
-                            f'must be divisible by virtual pipeline'
-                            f'parallel degree {self.virtual_pipeline_model_parallel_size}'
-                        )
-                num_layers -= self.num_layers_in_last_pipeline_stage
-                pipeline_parallel_size -= 1
+                if self.num_layers_in_last_pipeline_stage is not None:
+                    if self.num_layers_in_last_pipeline_stage <= 0:
+                        raise ValueError('num_layers_in_last_pipeline_stage must be larger than 0')
 
-            if not num_layers % pipeline_parallel_size == 0:
-                raise ValueError(
-                    f'number of layers at middle stage: {num_layers} must be divisible by'
-                    f'the middle pipeline model parallel size {pipeline_parallel_size}'
-                )
+                    if self.virtual_pipeline_model_parallel_size is not None:
+                        if (
+                            self.num_layers_in_last_pipeline_stage
+                            % self.virtual_pipeline_model_parallel_size
+                            != 0
+                        ):
+                            raise ValueError(
+                                f'number of layers at last stage: '
+                                f'{self.num_layers_in_last_pipeline_stage}'
+                                f'must be divisible by virtual pipeline'
+                                f'parallel degree {self.virtual_pipeline_model_parallel_size}'
+                            )
+                    num_layers -= self.num_layers_in_last_pipeline_stage
+                    pipeline_parallel_size -= 1
 
-            if self.virtual_pipeline_model_parallel_size is not None:
-                num_layers_per_middle_pipeline_rank = num_layers // pipeline_parallel_size
-                if (
-                    not num_layers_per_middle_pipeline_rank
-                    % self.virtual_pipeline_model_parallel_size
-                    == 0
-                ):
+                if not num_layers % pipeline_parallel_size == 0:
                     raise ValueError(
-                        f'number of layers on each middle pipeline rank:'
-                        f'{num_layers_per_middle_pipeline_rank} must be divisible by virtual'
-                        f'pipeline parallel degree {self.virtual_pipeline_model_parallel_size}'
+                        f'number of layers at middle stage: {num_layers} must be divisible by'
+                        f'the middle pipeline model parallel size {pipeline_parallel_size}'
                     )
+
+                if self.virtual_pipeline_model_parallel_size is not None:
+                    num_layers_per_middle_pipeline_rank = num_layers // pipeline_parallel_size
+                    if (
+                        not num_layers_per_middle_pipeline_rank
+                        % self.virtual_pipeline_model_parallel_size
+                        == 0
+                    ):
+                        raise ValueError(
+                            f'number of layers on each middle pipeline rank:'
+                            f'{num_layers_per_middle_pipeline_rank} must be divisible by virtual'
+                            f'pipeline parallel degree {self.virtual_pipeline_model_parallel_size}'
+                        )
 
         if self.account_for_embedding_in_pipeline_split or self.account_for_loss_in_pipeline_split:
             if self.virtual_pipeline_model_parallel_size is None:

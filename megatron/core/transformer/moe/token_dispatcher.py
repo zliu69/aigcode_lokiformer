@@ -583,6 +583,8 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
         assert bias is None, "Bias is not supported in MoEAlltoAllTokenDispatcher"
 
         # Unpermutation 2: Unsort tokens by local expert.
+        # print("### all2all token_unpermutation enter hidden_states: {}\n".format( hidden_states))
+
         if self.num_local_experts > 1:
             if self.drop_and_pad:
                 hidden_states = (
@@ -597,12 +599,17 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
                     .flatten(start_dim=0, end_dim=2)
                 )
             else:
+                # print("### all2all token_unpermutation sort_chunks_by_idxs before self.config.moe_permute_fusion: {}\n".format( self.config.moe_permute_fusion))
+
                 hidden_states = sort_chunks_by_idxs(
                     hidden_states,
                     self.num_global_tokens_per_local_expert.T.ravel(),
                     self.restore_output_by_local_experts,
                     fused=self.config.moe_permute_fusion,
                 )
+
+                # print("### all2all token_unpermutation sort_chunks_by_idxs after hidden_states: {}\n".format(hidden_states))
+
 
         if self.tp_size > 1:
             if self.output_splits_tp is None:
@@ -615,12 +622,20 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
 
         # Perform expert parallel AlltoAll communication
         # hidden_states: [SEQL, H] -> [SEQL, H/TP]
+        # print("### all2all token_unpermutation all_to_all before hidden_states: {}, self.ep_group: {}\n".format(hidden_states, self.ep_group))
+
         permutated_local_input_tokens = all_to_all(
             self.ep_group, hidden_states, self.input_splits, self.output_splits
         )
+        
+        # print("### all2all token_unpermutation all_to_all after hidden_states: {}, share ep: {}\n".format(permutated_local_input_tokens, self.shared_experts is not None))
+
         if self.shared_experts is not None:
             self.shared_experts.linear_fc2_forward(permutated_local_input_tokens)
             self.shared_experts.post_forward_comm()
+
+            # print("### all2all token_unpermutation all_to_all after shared_experts\n")
+
 
         # Unpermutation 1: AlltoAll output to output
         output = unpermute(
@@ -632,6 +647,7 @@ class MoEAlltoAllTokenDispatcher(MoETokenDispatcher):
             fused=self.config.moe_permute_fusion,
             drop_and_pad=self.drop_and_pad,
         )
+        # print("### all2all token_unpermutation unpermute after output: {}\n".format(output))
 
         # Reshape the output tensor
         output = output.view(self.hidden_shape)

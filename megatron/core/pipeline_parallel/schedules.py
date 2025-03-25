@@ -5,7 +5,7 @@ from typing import Iterator, List, Union
 
 import torch
 from torch.autograd.variable import Variable
-
+from megatron.global_vars import get_args
 from megatron.core import parallel_state
 from megatron.core.enums import ModelType
 from megatron.core.pipeline_parallel import p2p_communication
@@ -101,6 +101,12 @@ def get_forward_backward_func():
         step.
 
     """
+    if get_args().enable_zero_bubble:
+        # from megatron.core.pipeline_parallel.zb_schedules import get_zero_bubble_forward_backward_func
+        # return get_zero_bubble_forward_backward_func()
+        assert parallel_state.get_virtual_pipeline_model_parallel_world_size() == 2, "Param enable_zero_bubble requires get_virtual_pipeline_model_parallel_world_size = 2"
+        forward_backward_func = forward_backward_v_pipelining_without_interleaving
+        return forward_backward_func
     pipeline_model_parallel_size = parallel_state.get_pipeline_model_parallel_world_size()
     if pipeline_model_parallel_size > 1:
         if parallel_state.get_virtual_pipeline_model_parallel_world_size() is not None:
@@ -250,6 +256,7 @@ def forward_step(
         Tensor or list[Tensor]: The output object(s) from the forward step.
         Tensor: The number of tokens.
     """
+    # print("### enter schedules forward step ===\n")
     if config.timers is not None:
         config.timers('forward-compute', log_level=2).start()
 
@@ -264,6 +271,8 @@ def forward_step(
         unwrap_output_tensor = True
 
     set_input_tensor = get_attr_wrapped_model(model, "set_input_tensor")
+    # print("### schedules forward step input_tensor: {}, set_input_tensor: {}\n".format(input_tensor, set_input_tensor))
+
     set_input_tensor(input_tensor)
 
     if config.enable_autocast:
@@ -277,6 +286,8 @@ def forward_step(
             output_tensor, loss_func = forward_step_func(
                 data_iterator, model, checkpoint_activations_microbatch
             )
+        
+    # print("### schedules forward step input_tensor: {}, output_tensor: {}\n".format(input_tensor, output_tensor))
 
     num_tokens = torch.tensor(0, dtype=torch.int)
     if parallel_state.is_pipeline_last_stage():
@@ -299,6 +310,8 @@ def forward_step(
 
     if config.timers is not None:
         config.timers('forward-compute').stop()
+        
+    # print("### schedules forward step finish forward-compute ===\n")
 
     # Set the loss scale for the auxiliary loss of the MoE layer.
     # Since we use a trick to do backward on the auxiliary loss, we need to set the scale
@@ -1497,7 +1510,7 @@ def get_tensor_shapes(
     micro_batch_size: int,
     decoder_seq_length: int,
     config,
-    encoder_decoder_xattn: bool,
+    encoder_decoder_xattn: bool=False,
 ):
     """
     Determine right tensor sizes (based on position of rank with respect to split rank) and
@@ -1534,46 +1547,60 @@ def get_tensor_shapes(
     return tensor_shapes
 
 
-def recv_forward(tensor_shapes, config):
+def recv_forward(tensor_shapes, config, chunk_id=0):
     """Wrapper for p2p_communication.recv_forward used with non-interleaving schedule."""
     input_tensors = []
     for tensor_shape in tensor_shapes:
         if tensor_shape is None:
             input_tensors.append(None)
         else:
-            input_tensors.append(p2p_communication.recv_forward(tensor_shape, config))
+            if chunk_id == 0:
+                input_tensors.append(p2p_communication.recv_forward_chunk0(tensor_shape, config))
+            else:
+                input_tensors.append(p2p_communication.recv_forward_chunk1(tensor_shape, config))
+
     return input_tensors
 
 
-def recv_backward(tensor_shapes, config):
+def recv_backward(tensor_shapes, config, chunk_id=0):
     """Wrapper for p2p_communication.recv_backward used with non-interleaving schedule."""
     output_tensor_grads = []
     for tensor_shape in tensor_shapes:
         if tensor_shape is None:
             output_tensor_grads.append(None)
         else:
-            output_tensor_grads.append(p2p_communication.recv_backward(tensor_shape, config))
+            if chunk_id == 0:
+                output_tensor_grads.append(p2p_communication.recv_backward_chunk0(tensor_shape, config))
+            else:
+                output_tensor_grads.append(p2p_communication.recv_backward_chunk1(tensor_shape, config))
+
     return output_tensor_grads
 
 
-def send_forward(output_tensors, tensor_shapes, config):
+def send_forward(output_tensors, tensor_shapes, config, chunk_id=0):
     """Wrapper for p2p_communication.send_forward used with non-interleaving schedule."""
     if not isinstance(output_tensors, list):
         output_tensors = [output_tensors]
     for output_tensor, tensor_shape in zip(output_tensors, tensor_shapes):
         if tensor_shape is None:
             continue
-        p2p_communication.send_forward(output_tensor, config)
+        if chunk_id==0:
+            p2p_communication.send_forward_chunk0(output_tensor, config)
+        else:
+            p2p_communication.send_forward_chunk1(output_tensor, config)
 
 
-def send_backward(input_tensor_grads, tensor_shapes, config):
+def send_backward(input_tensor_grads, tensor_shapes, config, chunk_id=0):
     """Wrapper for p2p_communication.send_backward used with non-interleaving schedule."""
     if not isinstance(input_tensor_grads, list):
         input_tensor_grads = [input_tensor_grads]
     for input_tensor_grad, tensor_shape in zip(input_tensor_grads, tensor_shapes):
         if tensor_shape is None:
             continue
-        p2p_communication.send_backward(input_tensor_grad, config)
+        if chunk_id==0:
+            p2p_communication.send_backward_chunk0(input_tensor_grad, config)
+        else:
+            p2p_communication.send_backward_chunk1(input_tensor_grad, config)
 
 
 def send_forward_recv_backward(output_tensors, tensor_shapes, config):
@@ -2287,10 +2314,10 @@ def forward_backward_pipelining_without_interleaving(
         data_iterator = data_iterator[0]
 
     config = get_model_config(model)
-    if config.overlap_p2p_comm:
-        raise ValueError(
-            "Non-interleaved pipeline parallelism does not support overlapping p2p communication"
-        )
+    # if config.overlap_p2p_comm:
+    #     raise ValueError(
+    #         "Non-interleaved pipeline parallelism does not support overlapping p2p communication"
+    #     )
 
     # Needed only when gradients are finalized in M-Core
     if config.finalize_model_grads_func is not None and not forward_only:
@@ -2759,198 +2786,1042 @@ def forward_backward_pipelining_without_interleaving(
 
 
 
+## ZB V
+def forward_backward_v_pipelining_without_interleaving(
+    *,
+    forward_step_func,
+    data_iterator: Union[Iterator, List[Iterator]],
+    model: Union[torch.nn.Module, List[torch.nn.Module]],
+    num_microbatches: int,
+    seq_length: int,
+    micro_batch_size: int,
+    decoder_seq_length: int = None,
+    forward_only: bool = False,
+    collect_non_loss_data: bool = False,
+    first_val_step: bool = None,
+):
+    """Run non-interleaved 1F1B schedule, with communication between pipeline
+    stages. Returns dictionary with losses if the last stage, empty dict otherwise."""
 
+    if isinstance(model, list):
+        assert (
+            len(model) == 2
+        ), "v pipeline-parallel schedule only supports model chunks equals 2"
+        # model = model[0]
+    if isinstance(data_iterator, list):
+        assert (
+            len(data_iterator) == 2
+        ), "v pipeline-parallel schedule only supports model chunks equals 2"
+        # data_iterator = data_iterator[0]
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    # for i in range(num_microbatches_remaining):
-    #     # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter : {} start".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i))
-
-    #     last_iteration = i == (num_microbatches_remaining - 1)
-
-    #     # Decide to checkpoint all layers' activations of the current micro-batch
-    #     if max_outstanding_backprops is not None:
-    #         checkpoint_activations_microbatch = (
-    #             (i + num_warmup_microbatches) % max_outstanding_backprops
-    #         ) >= config.num_microbatches_with_partial_activation_checkpoints
-    #     else:
-    #         checkpoint_activations_microbatch = None
-                    
-    #     # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, len input_tensors: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, len(input_tensors)))
-    #     if len(input_tensors) > 1:
-    #         input_tensor = input_tensors[-1]
-    #     # else:
-    #         # input_tensor = input_tensors[-1]
-    #     output_tensor, num_tokens = forward_step(
-    #         forward_step_func,
-    #         data_iterator,
-    #         model,
-    #         num_microbatches,
-    #         input_tensor,
-    #         forward_data_store,
-    #         config,
-    #         collect_non_loss_data,
-    #         checkpoint_activations_microbatch,
-    #         check_first_val_step(
-    #             first_val_step, forward_only, (i == 0) and (num_warmup_microbatches == 0)
-    #         ),
-    #         current_microbatch=i + num_warmup_microbatches,
-    #         encoder_decoder_xattn=encoder_decoder_xattn,
+    config_0 = get_model_config(model[0])
+    print("### config_0: {}\n".format(config_0))
+    config_1 = get_model_config(model[1])
+    print("### config_1: {}\n".format(config_1))
+    config = config_0
+    configs = [config_0, config_1]
+    # if config.overlap_p2p_comm:
+    #     raise ValueError(
+    #         "Non-interleaved pipeline parallelism does not support overlapping p2p communication"
     #     )
-    #     total_num_tokens += num_tokens.item()
 
-    #     if forward_only:
-    #         send_forward(output_tensor, send_tensor_shapes, config)
+    # Needed only when gradients are finalized in M-Core
+    embedding_modules = []
+    for idx, sub_model in enumerate(model):
+        if configs[idx].finalize_model_grads_func is not None and not forward_only:
+            embedding_modules.append(clear_embedding_activation_buffer(configs[idx], sub_model))
 
-    #         if not last_iteration:
-    #             input_tensor = recv_forward(recv_tensor_shapes, config)
+    if config.timers is not None:
+        config.timers('forward-backward', log_level=1).start(barrier=config.barrier_with_L1_time)
 
-    #     else:
-    #         output_tensors.append(output_tensor)
-    #         deallocate_output_tensor(output_tensor[0], config.deallocate_pipeline_outputs)
-    #         output_tensor_grad = send_forward_recv_backward(
-    #             output_tensors[-2], send_tensor_shapes, config
-    #         )
-    #         # output_tensor_grad = recv_backward(send_tensor_shapes, config)
+    # Disable async grad reductions
+    no_sync_func = config.no_sync_func
+    if no_sync_func is None:
+        no_sync_func = contextlib.nullcontext
+    no_sync_context = None
 
-    #         # Add input_tensor and output_tensor to end of list.
-    #         # input_tensors.append(input_tensor)
-            
-    #         # Pop input_tensor and output_tensor from the start of the list for
-    #         # the backward pass.
-    #         input_tensor = input_tensors.pop(0)
-    #         output_tensor = output_tensors.pop(0)
+    def disable_grad_sync():
+        """Disable asynchronous grad reductions"""
+        nonlocal no_sync_context
+        if no_sync_context is None:
+            no_sync_context = no_sync_func()
+            no_sync_context.__enter__()
 
-    #         # Enable grad sync for the last microbatch in the batch if the full
-    #         # backward pass completes in the 1F1B stage.
-    #         if num_warmup_microbatches == 0 and last_iteration:
-    #             if config.grad_sync_func is None or rank == 0:
-    #                 enable_grad_sync()
+    def enable_grad_sync():
+        """Enable asynchronous grad reductions"""
+        nonlocal no_sync_context
+        if no_sync_context is not None:
+            no_sync_context.__exit__(None, None, None)
+            no_sync_context = None
 
-    #         # For BWF pattern or in rank 0, we don't split W and B for reasons below.
-    #         #   1. to leverage batched p2p op (send_backward_recv_forward)
-    #         #   2. to overlap grad all-reduce for tensor parallel
-    #         #   3. to avoid redoing grad all-gather for sequence parallel
-    #         # Note that the order of grad accumulation is changed by this behavior,
-    #         # thus causing a minor precision error compared to 1F1B even it's mathematically correct.
-    #         # WeightGradStore.split_bw = (i < rank or last_iteration) and rank > 0
-    #         WeightGradStore.split_bw = rank > 0
-    #         input_tensor_grad = backward_step(
-    #             input_tensor, output_tensor, output_tensor_grad, model_type, config
-    #         )
-    #         # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, last_iteration: {}, split_bw: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, last_iteration, WeightGradStore.split_bw))
-    #         if WeightGradStore.split_bw:
-    #             WeightGradStore.flush()
+    disable_grad_sync()
 
-    #         if i > ((rank-1)*2):
-    #             input_tensors_grads.append(input_tensor_grad)
-    #         else:
-    #             send_backward(input_tensor_grad, recv_tensor_shapes, config)
+    # Compute number of warmup microbatches.
+    num_warmup_microbatches = (
+        parallel_state.get_pipeline_model_parallel_world_size()
+        - parallel_state.get_pipeline_model_parallel_rank()
+        - 1
+    ) * 2
+    pp_world_size = parallel_state.get_pipeline_model_parallel_world_size()
+    num_warmup_microbatches = min(num_warmup_microbatches, num_microbatches)
+    # stages_remaining = [num_microbatches, num_microbatches]
+    num_microbatches_remaining = num_microbatches - num_warmup_microbatches
+    # print("### global_rank: {}, pipline_group: {}, pipeline_ws: {}, pipeline_rank: {}, num_warmup_microbatches: {}, num_microbatches_remaining: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_group(), parallel_state.get_pipeline_model_parallel_world_size(), parallel_state.get_pipeline_model_parallel_rank(), num_warmup_microbatches, num_microbatches_remaining))
+    # Checkpoint the activations of partial Transformer layers in a number of micro-batches
+    # within the maximum outstanding micro-batch backpropagations.
+    # Micro-batches with the ids less than 'num_microbatches_with_partial_activation_checkpoints'
+    # checkpoint partial Transformer layers (or skip checkpointing) and
+    # the rest of micro-batches within a window of micro-batches checkpoint
+    # all Transformer layers. The window of micro-batches is set by the maximum
+    # outstanding backpropagations and becomes smaller at later pipeline stages.
+    # Please refer the appendix C in https://arxiv.org/pdf/2205.05198.pdf
+    max_outstanding_backprops = None
+    # if config.num_microbatches_with_partial_activation_checkpoints is not None:
+    #     max_outstanding_backprops = num_warmup_microbatches + 1
+
+    model_type = get_model_type(model[0])
+    encoder_decoder_xattn = get_model_xattn(model[0])
+
+    rank = parallel_state.get_pipeline_model_parallel_rank()
+
+    recv_tensor_shapes = get_tensor_shapes(
+        rank=rank - 1,
+        model_type=model_type,
+        seq_length=seq_length,
+        micro_batch_size=micro_batch_size,
+        decoder_seq_length=decoder_seq_length,
+        config=config,
+        encoder_decoder_xattn=encoder_decoder_xattn,
+    )
+    send_tensor_shapes = get_tensor_shapes(
+        rank=rank,
+        model_type=model_type,
+        seq_length=seq_length,
+        micro_batch_size=micro_batch_size,
+        decoder_seq_length=decoder_seq_length,
+        config=config,
+        encoder_decoder_xattn=encoder_decoder_xattn,
+    )
+
+    # Input, output tensors only need to be saved when doing backward passes
+    input_tensors = None
+    output_tensors = None
+    total_num_tokens = torch.tensor(0, dtype=torch.int).cuda()
+
+    if not forward_only:
+        input_tensors = [[], []]
+        output_tensors = [[], []]
+        input_tensors_grads = [[], []]
+        current_microbatch = [0, 0]
+        local_input_buffer = []
+        send_forward_num = [0, 0]
+        send_backward_num = [0, 0]
+        recv_forward_num = [0, 0]
+        recv_backward_num = [0, 0]
+        local_input_buffer_app_num = [0,0]
+        local_input_buffer_pop_num = [0,0]
+        input_tensors_grads_app_num = [0, 0]
+        input_tensors_grads_pop_num = [0, 0]
+    forward_data_store = []
+
+    # Run warmup forward passes.
+    for i in range(num_warmup_microbatches):
+        chunk_id = 0
+        parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+        # Decide to checkpoint all layers' activations of the current micro-batch
+        # if max_outstanding_backprops is not None:
+        #     checkpoint_activations_microbatch = (
+        #         i % max_outstanding_backprops
+        #         >= config.num_microbatches_with_partial_activation_checkpoints
+        #     )
+        # else:
+        checkpoint_activations_microbatch = None
+                    
+                    
+        print("### warmup state global_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}\n".format(torch.distributed.get_rank(), parallel_state.get_virtual_pipeline_model_parallel_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i))
+
+        input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+        recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+        print("### warmup state global_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+        output_tensor, num_tokens = forward_step(
+            forward_step_func,
+            data_iterator[chunk_id],
+            model[chunk_id],
+            num_microbatches,
+            input_tensor,
+            forward_data_store,
+            configs[chunk_id],
+            collect_non_loss_data,
+            checkpoint_activations_microbatch,
+            check_first_val_step(first_val_step, forward_only,  current_microbatch[chunk_id] == 0),
+            current_microbatch=current_microbatch[chunk_id],
+            encoder_decoder_xattn=encoder_decoder_xattn,
+        )
+        current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+        total_num_tokens += num_tokens.item()
+        
+        
+
+        if not forward_only:  
+            if i < num_warmup_microbatches - 1:
+                send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+                              
+            input_tensors[chunk_id].append(input_tensor)
+            output_tensors[chunk_id].append(output_tensor)
+            if i < num_warmup_microbatches - 1:
+                deallocate_output_tensor(output_tensors[chunk_id][-1][0], configs[chunk_id].deallocate_pipeline_outputs)
+                send_forward_num[chunk_id] = send_forward_num[chunk_id] + 1
+                print("### warmup state global_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[chunk_id], current_microbatch[chunk_id]))
                 
 
-    #         if last_iteration or i > (num_microbatches_remaining - 3):
-    #             input_tensor = None
-    #             send_backward(input_tensor_grad, recv_tensor_shapes, config)
-    #             # if i >= rank > 0:  # delay W by rank
-    #             #     WeightGradStore.pop()  # W
-    #         else:
-    #             input_tensor = send_backward_recv_forward(
-    #                 input_tensor_grad, recv_tensor_shapes, config
-    #             )
-    #             # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, send_backward_recv_forward: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, True))
+        else:
+            send_forward(output_tensor, send_tensor_shapes, configs[chunk_id])
+
+
+    # warmup stage 2
+    for i in range(rank * 2 + 1):
+        if i % 2 == 0:
+            chunk_id = 0
+        else:
+            chunk_id = 1
+
+        parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+        print("### warmup stage 2 ppget_pipeline_model_parallel_last_rank : {}, global_rank: {}, pp_rank: {}, chunk_id: {}\n".format(parallel_state.get_pipeline_model_parallel_last_rank(), torch.distributed.get_rank(), rank, chunk_id))
+        if rank == (pp_world_size - 1) and chunk_id == 1:
+            input_tensor = local_input_buffer.pop(0)
+            local_input_buffer_pop_num[chunk_id] = local_input_buffer_pop_num[chunk_id] + 1
+            print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, local_input_buffer_pop_num: {}, cur_microbatch: {}, input_tensor: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, local_input_buffer_pop_num[chunk_id], current_microbatch[chunk_id], input_tensor))
+
+        else:
+                        
+            print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num: {}, cur_microbatch: {}, recv_tensor_shapes: {}, core.parallel_state.is_pipeline_first_stage(): {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id], recv_tensor_shapes, parallel_state.is_pipeline_first_stage()))
+
+            input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+            recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+            print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num: {}, cur_microbatch: {}, input_tensor: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id], input_tensor))
+
+        if rank != 0:
+            assert input_tensor != None, "input tensor cant be none at global rank {}, pprank: {}, chunk id {}\n".format(torch.distributed.get_rank(), rank, chunk_id)
+        checkpoint_activations_microbatch = None
+                    
+        print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num: {}, cur_microbatch: {}, input_tensor before forward step: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id], input_tensor))
+
+        output_tensor, num_tokens = forward_step(
+            forward_step_func,
+            data_iterator[chunk_id],
+            model[chunk_id],
+            num_microbatches,
+            input_tensor,
+            forward_data_store,
+            configs[chunk_id],
+            collect_non_loss_data,
+            checkpoint_activations_microbatch,
+            check_first_val_step(first_val_step, forward_only, current_microbatch[chunk_id] == 0),
+            current_microbatch=current_microbatch[chunk_id],
+            encoder_decoder_xattn=encoder_decoder_xattn,
+        )
+        current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+        total_num_tokens += num_tokens.item()
+
+
+        if not forward_only:
+           
+            input_tensors[chunk_id].append(input_tensor)
+            output_tensors[chunk_id].append(output_tensor)
+            if chunk_id == 1:
+                send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+                send_forward_num[chunk_id] = send_forward_num[chunk_id] + 1
+                print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}, cur_microbatch: {}, output_tensor: {}, send_tensor_shapes: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[chunk_id], current_microbatch[chunk_id], output_tensor, send_tensor_shapes))
+
+                deallocate_output_tensor(output_tensors[chunk_id][-1][0], configs[chunk_id].deallocate_pipeline_outputs)
+                
+            else:
+                if rank == (pp_world_size - 1):
+                    local_input_buffer.append(output_tensor)
+                    local_input_buffer_app_num[chunk_id] = local_input_buffer_app_num[chunk_id] + 1
+                    print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, local_input_buffer_app_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, local_input_buffer_app_num[chunk_id], current_microbatch[chunk_id]))
+
+                else:
+                    if num_microbatches != 0:
+                        send_forward(output_tensors[chunk_id][-2], send_tensor_shapes, configs[chunk_id], chunk_id)
+                        send_forward_num[chunk_id] = send_forward_num[chunk_id] + 1
+                        print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[chunk_id], current_microbatch[chunk_id]))
+                        deallocate_output_tensor(output_tensors[chunk_id][-2][0], configs[chunk_id].deallocate_pipeline_outputs)
+                        
+
+
+            # if i < num_warmup_microbatches - 1:
+            #     deallocate_output_tensor(output_tensor[0], config.deallocate_pipeline_outputs)
+
+        else:
+            if rank == (pp_world_size - 1) and chunk_id == 0:
+                local_input_buffer.append(output_tensor)
+                local_input_buffer_app_num[chunk_id] = local_input_buffer_app_num[chunk_id] + 1
+                print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, local_input_buffer_app_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, local_input_buffer_app_num[chunk_id], current_microbatch[chunk_id]))
+
+            else:
+                send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+                send_forward_num[chunk_id] = send_forward_num[chunk_id] + 1
+                print("### warmup stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+
+
+    # Run 1F1B in steady stage 1.
+    if rank == 0:
+        for i in range (pp_world_size - rank):
+            chunk_id = 1
+            parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+
+            print("### steady stage 1 rank0 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward start, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+            input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+            recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+            print("### steady stage 1 rank0 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
             
-    #         input_tensors.append(input_tensor)
+            checkpoint_activations_microbatch = None
+            output_tensor, num_tokens = forward_step(
+                forward_step_func,
+                data_iterator[chunk_id],
+                model[chunk_id],
+                num_microbatches,
+                input_tensor,
+                forward_data_store,
+                configs[chunk_id],
+                collect_non_loss_data,
+                checkpoint_activations_microbatch,
+                check_first_val_step(first_val_step, forward_only, current_microbatch[chunk_id] == 0),
+                current_microbatch=current_microbatch[chunk_id],
+                encoder_decoder_xattn=encoder_decoder_xattn,
+            )
+            current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+            total_num_tokens += num_tokens.item()
 
-    #         if i >= (rank * 2) and rank > 0:  # delay W by rank
-    #             WeightGradStore.pop()  # W
 
-    #         # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter : {} compliete".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i))
+            if not forward_only:
+                # if i < num_warmup_microbatches - 1:
+                #     send_forward(output_tensor, send_tensor_shapes, config)
+                # send_forward_num = send_forward_num + 1
+                # print("### warmup state global_rank: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}\n".format(torch.distributed.get_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num))
+                input_tensors[chunk_id].append(input_tensor)
+                output_tensors[chunk_id].append(output_tensor)
 
-    # Run cooldown backward passes.
-    # if not forward_only:
-    #     for i in range(num_warmup_microbatches):
+                if i == (pp_world_size - rank - 1):
+                    print("### steady stage 1 rank0 last stage global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward start 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[0], current_microbatch[chunk_id]))
 
-    #         # Enable async grad reduction in the last backward pass
-    #         # Note: If grad sync function is provided, only enable
-    #         # async grad reduction in first pipeline stage. Other
-    #         # pipeline stages do grad reduction during pipeline
-    #         # bubble.
-    #         if i == num_warmup_microbatches - 1:
-    #             if config.grad_sync_func is None or rank == 0:
-    #                 enable_grad_sync()
+                    send_forward(output_tensors[0][-1], send_tensor_shapes, configs[0], 0)
+                    send_forward_num[0] = send_forward_num[0] + 1
+                    print("### steady stage 1 rank0 last stage global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num finish 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[0], current_microbatch[chunk_id]))
 
-    #         input_tensor = input_tensors.pop(0)
-    #         output_tensor = output_tensors.pop(0)
+                    deallocate_output_tensor(output_tensors[0][-1][0], configs[0].deallocate_pipeline_outputs)
+                    
+                input_tensor = input_tensors[chunk_id].pop(0)
+                output_tensor = output_tensors[chunk_id].pop(0)
+                print("### stage1 rank0 output_tensor numel: {}\n".format(output_tensor[0].numel()))
 
-    #         output_tensor_grad = recv_backward(send_tensor_shapes, config)
-    #         WeightGradStore.split_bw = rank > 0
-    #         # print("### cooldown state global_rank: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, last_iteration: {}, split_bw: {}\n".format(torch.distributed.get_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, last_iteration, WeightGradStore.split_bw))
+                print("### steady stage 1 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, recv_backward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
 
-    #         input_tensor_grad = backward_step(
-    #             input_tensor, output_tensor, output_tensor_grad, model_type, config
-    #         )
+                output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+                recv_backward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+                print("### steady stage 1 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, recv_backward_num finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
 
-    #         send_backward(input_tensor_grad, recv_tensor_shapes, config)
-    #         if WeightGradStore.split_bw:
-    #             WeightGradStore.flush()
-    #             if num_microbatches_remaining + i >= rank:
-    #                 WeightGradStore.pop()  # W
+                WeightGradStore.split_bw = True
+                print("### stage1 rank0 input_tensor: {}, output_tensor: {},output_tensor_grad: {}\n".format(input_tensor, output_tensor, output_tensor_grad))
 
-    #     WeightGradStore.pop_all()  # W
+                input_tensor_grad = backward_step(
+                        input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                    )
 
-    #         # input_tensor_grad = backward_step(
-    #         #     input_tensor, output_tensor, output_tensor_grad, model_type, config
-    #         # )
+                # if WeightGradStore.split_bw:
+                WeightGradStore.flush()
+                # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, last_iteration: {}, split_bw: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, last_iteration, WeightGradStore.split_bw))
+                if i < (pp_world_size - rank - 1):
+                    print("### steady stage 1 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_backward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_backward_num[chunk_id], current_microbatch[chunk_id]))
 
-    #         # send_backward(input_tensor_grad, recv_tensor_shapes, config)
+                    send_backward(input_tensor_grad, send_tensor_shapes, configs[chunk_id], chunk_id=chunk_id)
+                    
+                    send_backward_num[chunk_id] = send_backward_num[chunk_id] + 1
+                    print("### steady stage 1 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_backward_num finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_backward_num[chunk_id], current_microbatch[chunk_id]))
 
-    #     # Launch any remaining grad reductions.
-    #     if no_sync_context is not None:
-    #         enable_grad_sync()
-    #         if config.grad_sync_func is not None:
-    #             config.grad_sync_func(model.parameters())
+                else:
+                    print("### steady stage 1 rank0 cache global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, input_tensors_grads_app before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, input_tensors_grads_app_num[chunk_id], current_microbatch[chunk_id]))
 
-    if config.finalize_model_grads_func is not None and not forward_only:
+                    input_tensors_grads[chunk_id].append(input_tensor_grad)
+                    input_tensors_grads_app_num[chunk_id] = input_tensors_grads_app_num[chunk_id] + 1
+                    print("### steady stage 1 rank0 cache global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, input_tensors_grads_app_num finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, input_tensors_grads_app_num[chunk_id], current_microbatch[chunk_id]))
+
+                # if rank != 0:
+
+                WeightGradStore.pop()
+
+            else:
+                if rank == (pp_world_size - 1) and chunk_id == 0:
+                    local_input_buffer.append(output_tensor)
+                else:
+                    send_forward(output_tensor, send_tensor_shapes, config, chunk_id)
+
+
+    else:
+        for i in range (pp_world_size - rank):
+            chunk_id = 1
+            parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+
+            if rank == (pp_world_size - 1) and chunk_id == 1:
+                print("### steady stage 1 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, local_input_buffer_pop before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, local_input_buffer_pop_num[chunk_id], current_microbatch[chunk_id]))
+
+                input_tensor = local_input_buffer.pop(0)
+                local_input_buffer_pop_num[chunk_id] = local_input_buffer_pop_num[chunk_id] + 1
+                print("### steady stage 1 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, local_input_buffer_pop_num finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, local_input_buffer_pop_num[chunk_id], current_microbatch[chunk_id]))
+
+            else:
+                print("### steady stage 1 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+            
+                input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+                recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+                print("### steady stage 1 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+            
+            checkpoint_activations_microbatch = None
+            output_tensor, num_tokens = forward_step(
+                forward_step_func,
+                data_iterator[chunk_id],
+                model[chunk_id],
+                num_microbatches,
+                input_tensor,
+                forward_data_store,
+                configs[chunk_id],
+                collect_non_loss_data,
+                checkpoint_activations_microbatch,
+                check_first_val_step(first_val_step, forward_only, current_microbatch[chunk_id] == 0),
+                current_microbatch=current_microbatch[chunk_id],
+                encoder_decoder_xattn=encoder_decoder_xattn,
+            )
+            current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+            total_num_tokens += num_tokens.item()
+
+
+            if not forward_only:
+                # if i < num_warmup_microbatches - 1:
+                #     send_forward(output_tensor, send_tensor_shapes, config)
+                # send_forward_num = send_forward_num + 1
+                # print("### warmup state global_rank: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}\n".format(torch.distributed.get_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num))
+                input_tensors[chunk_id].append(input_tensor)
+                output_tensors[chunk_id].append(output_tensor)
+
+                if i == (pp_world_size - rank - 1) and rank != pp_world_size - 1:
+                    print("### steady stage 1 last stage global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward before 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[0], current_microbatch[chunk_id]))
+
+                    send_forward(output_tensors[0][-1], send_tensor_shapes, configs[0], 0)
+                    send_forward_num[0] = send_forward_num[0] + 1
+                    print("### steady stage 1 last stage global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num finish 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[0], current_microbatch[chunk_id]))
+
+                    deallocate_output_tensor(output_tensors[0][-1][0], configs[0].deallocate_pipeline_outputs)
+                    
+                input_tensor = input_tensors[chunk_id].pop(0)
+                output_tensor = output_tensors[chunk_id].pop(0)
+                print("### stage1 chunk output_tensor numel: {}\n".format(output_tensor[0].numel()))
+
+
+                print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, grad recv_backward_num before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+                recv_backward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+                print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, grad recv_backward_num finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                WeightGradStore.split_bw = True
+                print("### stage1 input_tensor: {}, output_tensor: {},output_tensor_grad: {}\n".format(input_tensor, output_tensor, output_tensor_grad))
+                    
+                input_tensor_grad = backward_step(
+                        input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                    )
+
+                # if WeightGradStore.split_bw:
+                WeightGradStore.flush()
+                # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, last_iteration: {}, split_bw: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, last_iteration, WeightGradStore.split_bw))
+                if i < (pp_world_size - rank - 1):
+                    print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, grad send_backward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                    send_backward(input_tensor_grad, send_tensor_shapes, configs[chunk_id], chunk_id=chunk_id)
+                    send_backward_num[chunk_id] = send_backward_num[chunk_id] + 1
+                    print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, grad send_backward finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                else:
+                    print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, input_tensors_grads_app before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, input_tensors_grads_app_num[chunk_id], current_microbatch[chunk_id]))
+
+                    input_tensors_grads[chunk_id].append(input_tensor_grad)
+                    input_tensors_grads_app_num[chunk_id] = input_tensors_grads_app_num[chunk_id] + 1
+                    print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, input_tensors_grads_app finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, input_tensors_grads_app_num[chunk_id], current_microbatch[chunk_id]))
+
+                # if rank != 0:
+                print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+                send_forward(output_tensors[chunk_id][-1], send_tensor_shapes, configs[chunk_id], chunk_id)
+                send_forward_num[chunk_id] = send_forward_num[chunk_id] + 1
+                print("### steady stage 1 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+                deallocate_output_tensor(output_tensors[chunk_id][-1][0], configs[chunk_id].deallocate_pipeline_outputs)
+                
+
+                WeightGradStore.pop()
+
+            else:
+                if rank == (pp_world_size - 1) and chunk_id == 0:
+                    local_input_buffer.append(output_tensor)
+                else:
+                    send_forward(output_tensor, send_tensor_shapes, config, chunk_id)
+
+
+    # Run 1F1B in steady stage 2.
+    steady_first_satge_micro_batches_remaining = num_microbatches * 2 - current_microbatch[0] - current_microbatch[1] - 1
+    inter_leaving_backward = False
+    if rank == 0:
+        for i in range(steady_first_satge_micro_batches_remaining):
+            if inter_leaving_backward:
+                chunk_id = 1
+            else:
+                if current_microbatch[0] == num_microbatches - 1:
+                    inter_leaving_backward = True
+                    chunk_id = 1
+                else:
+                    chunk_id = i % 2
+
+            parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+
+            if rank == (pp_world_size - 1) and chunk_id == 1:
+                print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, local_input_buffer_pop before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, local_input_buffer_pop_num[chunk_id], current_microbatch[chunk_id]))
+
+                input_tensor = local_input_buffer.pop(0)
+                local_input_buffer_pop_num[chunk_id] = local_input_buffer_pop_num[chunk_id] + 1
+                print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, local_input_buffer_pop finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, local_input_buffer_pop_num[chunk_id], current_microbatch[chunk_id]))
+
+            else:
+                input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+                print("### steady stage 2 rank0 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_forward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+                recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+                print("### steady stage 2 rank0 input tensor global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_forward finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+
+                # recv_forward_num = recv_forward_num + 1
+                # print("### steady state global_rank: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num: {}\n".format(torch.distributed.get_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num))
+                
+            # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter : {} start".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i))
+            # Decide to checkpoint all layers' activations of the current micro-batch
+            # if max_outstanding_backprops is not None:
+            #     checkpoint_activations_microbatch = (
+            #         (i + num_warmup_microbatches) % max_outstanding_backprops
+            #     ) >= config.num_microbatches_with_partial_activation_checkpoints
+            # else:
+            checkpoint_activations_microbatch = None
+                    
+            # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, len input_tensors: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, len(input_tensors)))
+            # if len(input_tensors) > 1:
+            #     input_tensor = input_tensors[-1]
+            # else:
+                # input_tensor = input_tensors[-1]
+            output_tensor, num_tokens = forward_step(
+                forward_step_func,
+                data_iterator[chunk_id],
+                model[chunk_id],
+                num_microbatches,
+                input_tensor,
+                forward_data_store,
+                configs[chunk_id],
+                collect_non_loss_data,
+                checkpoint_activations_microbatch,
+                check_first_val_step(first_val_step, forward_only, current_microbatch[chunk_id] == 0),
+                current_microbatch=current_microbatch[chunk_id],
+                encoder_decoder_xattn=encoder_decoder_xattn,
+            )
+            current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+            total_num_tokens += num_tokens.item()
+
+            if forward_only:
+                send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+
+            else:
+                input_tensors[chunk_id].append(input_tensor)
+                output_tensors[chunk_id].append(output_tensor)
+
+                if chunk_id == 1 and len(output_tensors[0]) > 0 :
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, send_forward before 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[0], current_microbatch[chunk_id]))
+
+                    send_forward(output_tensors[0][-1], send_tensor_shapes, configs[0], 0)
+                    send_forward_num[0] = recv_forward_num[0] + 1
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, send_forward finish 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[0], current_microbatch[chunk_id]))
+
+                    deallocate_output_tensor(output_tensors[0][-1][0], configs[0].deallocate_pipeline_outputs)
+
+                if chunk_id == 0:
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_backward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                    output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+                    recv_backward_num[chunk_id] = recv_backward_num[chunk_id] + 1
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_backward finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                    input_tensor = input_tensors[chunk_id].pop(0)
+                    output_tensor = output_tensors[chunk_id].pop(0)
+                    print("### stage2 rank0 chunk id = 0 output_tensor numel: {}\n".format(output_tensor[0].numel()))
+
+                    WeightGradStore.split_bw = True
+                    input_tensor_grad = backward_step(
+                        input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                    )
+
+                    WeightGradStore.flush()
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, grad send_backward 1 before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[1], current_microbatch[chunk_id]))
+
+                    send_backward(input_tensors_grads[1].pop(0), send_tensor_shapes, configs[chunk_id], chunk_id=1)
+                    input_tensors_grads_pop_num[1] = input_tensors_grads_pop_num[1] + 1
+                    send_backward_num[1] = send_backward_num[1] + 1
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, grad send_backward 1 finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[1], current_microbatch[chunk_id]))
+
+                    WeightGradStore.pop()
+                else:
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_backward before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                    output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+                    recv_backward_num[chunk_id] = recv_backward_num[chunk_id] + 1
+                    print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_backward finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                    input_tensor = input_tensors[chunk_id].pop(0)
+                    output_tensor = output_tensors[chunk_id].pop(0)
+                    print("### stage2 rank0 output_tensor numel: {}\n".format([output_tensor[0].numel()]))
+
+                    WeightGradStore.split_bw = False
+                    input_tensor_grad = backward_step(
+                        input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                    )
+                    input_tensors_grads[chunk_id].append(input_tensor_grad)
+
+                    if inter_leaving_backward:
+                        print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, interleaving recv_backward before 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[0], current_microbatch[chunk_id]))
+
+                        output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], 0)
+                        recv_backward_num[0] = recv_backward_num[0] + 1
+                        print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, interleaving recv_backward finish 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[0], current_microbatch[chunk_id]))
+
+                        input_tensor = input_tensors[0].pop(0)
+                        output_tensor = output_tensors[0].pop(0)
+                        print("### stage2 rank0 interleaving output_tensor numel: {}\n".format(output_tensor[0].numel()))
+
+                        WeightGradStore.split_bw = False
+                        input_tensor_grad = backward_step(
+                            input_tensor, output_tensor, output_tensor_grad, model_type, configs[0]
+                        )
+                        print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, interleaving grad send_backward 1 before: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[1], current_microbatch[chunk_id]))
+
+                        send_backward(input_tensors_grads[1].pop(0), send_tensor_shapes, configs[1], chunk_id=1)
+                        
+                        send_backward_num[1] = send_backward_num[1] + 1
+                        print("### steady stage 2 rank0 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, interleaving grad send_backward_num 1 finish: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[1], current_microbatch[chunk_id]))
+
+    else:
+        for i in range(steady_first_satge_micro_batches_remaining):
+            if inter_leaving_backward:
+                chunk_id = 1
+            else:
+                if current_microbatch[0] == num_microbatches - 1:
+                    inter_leaving_backward = True
+                    chunk_id = 1
+                else:
+                    chunk_id = i % 2
+
+            parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+
+            if rank == (pp_world_size - 1) and chunk_id == 1:
+                input_tensor = local_input_buffer.pop(0)
+                local_input_buffer_pop_num[chunk_id] = local_input_buffer_pop_num[chunk_id] + 1
+                print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, local_input_buffer_pop_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, local_input_buffer_pop_num[chunk_id], current_microbatch[chunk_id]))
+
+            else:
+                input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+                recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+                print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_forward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+
+                # recv_forward_num = recv_forward_num + 1
+                # print("### steady state global_rank: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, recv_forward_num: {}\n".format(torch.distributed.get_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, recv_forward_num))
+                
+            # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter : {} start".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i))
+            # Decide to checkpoint all layers' activations of the current micro-batch
+            # if max_outstanding_backprops is not None:
+            #     checkpoint_activations_microbatch = (
+            #         (i + num_warmup_microbatches) % max_outstanding_backprops
+            #     ) >= config.num_microbatches_with_partial_activation_checkpoints
+            # else:
+            checkpoint_activations_microbatch = None
+                    
+            # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, len input_tensors: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, len(input_tensors)))
+            # if len(input_tensors) > 1:
+            #     input_tensor = input_tensors[-1]
+            # else:
+                # input_tensor = input_tensors[-1]
+            output_tensor, num_tokens = forward_step(
+                forward_step_func,
+                data_iterator[chunk_id],
+                model[chunk_id],
+                num_microbatches,
+                input_tensor,
+                forward_data_store,
+                configs[chunk_id],
+                collect_non_loss_data,
+                checkpoint_activations_microbatch,
+                check_first_val_step(first_val_step, forward_only, current_microbatch[chunk_id] == 0),
+                current_microbatch=current_microbatch[chunk_id],
+                encoder_decoder_xattn=encoder_decoder_xattn,
+            )
+            current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+            total_num_tokens += num_tokens.item()
+
+            if forward_only:
+                send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+
+            else:
+                input_tensors[chunk_id].append(input_tensor)
+                output_tensors[chunk_id].append(output_tensor)
+
+                if chunk_id == 1:
+                    if len(output_tensors[0]) > 0 :
+                        send_forward(output_tensors[0][-1], send_tensor_shapes, configs[0], 0)
+                        send_forward_num[0] = recv_forward_num[0] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, send_forward_num 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[0], current_microbatch[chunk_id]))
+
+                        deallocate_output_tensor(output_tensors[0][-1][0], configs[0].deallocate_pipeline_outputs)
+                    if inter_leaving_backward:
+                        send_forward(output_tensors[1][-1], send_tensor_shapes, configs[1], 1)
+                        send_forward_num[1] = recv_forward_num[1] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, send_forward_num 1: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[1], current_microbatch[chunk_id]))
+
+                        deallocate_output_tensor(output_tensors[1][-1][0], configs[1].deallocate_pipeline_outputs)
+
+                if chunk_id == 0:
+                    if rank == (pp_world_size - 1) and chunk_id == 0:
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, input_tensors_grads len: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, len(input_tensors_grads[1]), current_microbatch[chunk_id]))
+
+                        local_input_buffer.append(output_tensor)
+                        output_tensor_grad = input_tensors_grads[1].pop(0)
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, input_tensors_grads len: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, len(input_tensors_grads[1]), current_microbatch[chunk_id]))
+                    
+                    else:
+                        output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+                        recv_backward_num[chunk_id] = recv_backward_num[chunk_id] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_backward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+                    print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, input_tensor len: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, len(input_tensors[chunk_id]), current_microbatch[chunk_id]))
+                    print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, output_tensor len: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, len(output_tensors[chunk_id]), current_microbatch[chunk_id]))
+                    input_tensor = input_tensors[chunk_id].pop(0)
+                    output_tensor = output_tensors[chunk_id].pop(0)
+                    if output_tensor[0].numel() != 1:
+                        deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+                    print("### stage2 output_tensor numel: {}\n".format(output_tensor[0].numel()))
+                    WeightGradStore.split_bw = True
+                    print("### input_tensor: {}, output_tensor: {},output_tensor_grad: {}\n".format(input_tensor, output_tensor, output_tensor_grad))
+                    input_tensor_grad = backward_step(
+                        input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                    )
+
+                    WeightGradStore.flush()
+                    send_backward(input_tensors_grads[1].pop(0), send_tensor_shapes, configs[1], chunk_id=1)
+                    send_backward_num[1] = send_backward_num[1] + 1
+                    print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, chunk id = 0 send_backward_num 1: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[1], current_microbatch[chunk_id]))
+
+                    if current_microbatch[0] == num_microbatches - 1:
+                        send_backward(input_tensor_grad, send_tensor_shapes, configs[0], chunk_id=0)
+                        send_backward_num[0] = send_backward_num[0] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, chunk id = 0, current_microbatch[0] == num_microbatches - 1,  send_backward_num 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[0], current_microbatch[chunk_id]))
+
+                    WeightGradStore.pop()
+                    if current_microbatch[0] < num_microbatches - 1:
+                        send_backward(input_tensor_grad, send_tensor_shapes, configs[0], chunk_id=0)
+                        send_backward_num[0] = send_backward_num[0] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, chunk id = 0 , current_microbatch[0] < num_microbatches - 1, send_backward_num 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[0], current_microbatch[chunk_id]))
+
+
+                else:
+                    output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+                    recv_backward_num[chunk_id] = recv_backward_num[chunk_id] + 1
+                    print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_backward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[chunk_id], current_microbatch[chunk_id]))
+
+                    input_tensor = input_tensors[chunk_id].pop(0)
+                    output_tensor = output_tensors[chunk_id].pop(0)
+                    if output_tensor[0].numel() != 1:
+                        deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+
+                    if not inter_leaving_backward:
+                        WeightGradStore.split_bw = True
+                        input_tensor_grad = backward_step(
+                            input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                        )
+                        input_tensors_grads[chunk_id].append(input_tensor_grad)
+                        WeightGradStore.flush()
+                        send_forward(output_tensors[1][-1], send_tensor_shapes, configs[1], 1)
+                        send_forward_num[1] = recv_forward_num[1] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, send_forward_num 1: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[1], current_microbatch[chunk_id]))
+
+                        deallocate_output_tensor(output_tensors[1][-1][0], configs[1].deallocate_pipeline_outputs)
+                        WeightGradStore.pop()
+
+                    else:
+                        WeightGradStore.split_bw = False
+                        input_tensor_grad = backward_step(
+                            input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                        )
+                        input_tensors_grads[chunk_id].append(input_tensor_grad)
+
+
+                        output_tensor_grad = recv_backward(send_tensor_shapes, configs[0], 0)
+                        recv_backward_num[0] = recv_backward_num[0] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, interleaving recv_backward_num 0: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_backward_num[0], current_microbatch[chunk_id]))
+
+                        input_tensor = input_tensors[0].pop(0)
+                        output_tensor = output_tensors[0].pop(0)
+                        if output_tensor[0].numel() != 1:
+                            deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+                        WeightGradStore.split_bw = True
+                        input_tensor_grad = backward_step(
+                            input_tensor, output_tensor, output_tensor_grad, model_type, configs[0]
+                        )
+                        WeightGradStore.flush()
+                        send_backward(input_tensor_grad, send_tensor_shapes, configs[chunk_id], chunk_id=0)
+                        send_backward_num[0] = send_backward_num[0] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, interleaving send_backward_num 0 : {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[0], current_microbatch[chunk_id]))
+
+                        WeightGradStore.pop()
+
+
+                        send_backward(input_tensors_grads[chunk_id].pop(0), send_tensor_shapes, configs[chunk_id], chunk_id=1)
+                        send_backward_num[1] = send_backward_num[1] + 1
+                        print("### steady stage 2 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, interleaving send_backward_num 1: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, send_backward_num[1], current_microbatch[chunk_id]))
+
+
+                # # if WeightGradStore.split_bw:
+                # WeightGradStore.flush()
+                # # print("### steady state global_rank: {}, num_microbatches_remaining: {}, pipeline_rank: {}, iter: {}, last_iteration: {}, split_bw: {}\n".format(torch.distributed.get_rank(), num_microbatches_remaining, parallel_state.get_pipeline_model_parallel_rank(), i, last_iteration, WeightGradStore.split_bw))
+                # if i < (pp_world_size - rank - 1):
+                #     send_backward(input_tensor_grad, send_tensor_shapes, config, chunk_id=chunk_id)
+                # else:
+                #     input_tensors_grads[chunk_id].append(input_tensor_grad)
+                # WeightGradStore.pop()
+                # send_forward_num = send_forward_num + 1
+                # print("### steady state global_rank: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}\n".format(torch.distributed.get_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num))
+            
+                # deallocate_output_tensor(output_tensors[-1][0], config.deallocate_pipeline_outputs)
+
+    # Run 1F1B in steady stage 3.
+    if rank == 0:
+        chunk_id = 1
+        parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+        input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+        recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+        print("### steady stage 3 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_forward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+        checkpoint_activations_microbatch = None
+        output_tensor, num_tokens = forward_step(
+            forward_step_func,
+            data_iterator[chunk_id],
+            model[chunk_id],
+            num_microbatches,
+            input_tensor,
+            forward_data_store,
+            configs[chunk_id],
+            collect_non_loss_data,
+            checkpoint_activations_microbatch,
+            check_first_val_step(first_val_step, forward_only, current_microbatch[chunk_id] == 0),
+            current_microbatch=current_microbatch[chunk_id],
+            encoder_decoder_xattn=encoder_decoder_xattn,
+        )
+        current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+        total_num_tokens += num_tokens.item()
+
+        if forward_only:
+            send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+
+        else:
+            # if i < num_warmup_microbatches - 1:
+            #     send_forward(output_tensor, send_tensor_shapes, config)
+            # send_forward_num = send_forward_num + 1
+            # print("### warmup state global_rank: {}, num_warmup_microbatches: {}, pipeline_rank: {}, iter: {}, send_forward_num: {}\n".format(torch.distributed.get_rank(), num_warmup_microbatches, parallel_state.get_pipeline_model_parallel_rank(), i, send_forward_num))
+            input_tensors[chunk_id].append(input_tensor)
+            output_tensors[chunk_id].append(output_tensor)
+        
+            output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+            input_tensor = input_tensors[chunk_id].pop(0)
+            output_tensor = output_tensors[chunk_id].pop(0)
+            if output_tensor[0].numel() != 1:
+                deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+            # if config.grad_sync_func is None or rank == 0:
+            #     enable_grad_sync()
+
+            WeightGradStore.split_bw = False
+            input_tensor_grad = backward_step(
+                input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+            )
+            input_tensors_grads[chunk_id].append(input_tensor_grad)
+            send_backward(input_tensors_grads[chunk_id].pop(0), send_tensor_shapes, configs[chunk_id], chunk_id=1)
+
+    else:
+        chunk_id = 1
+        parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+        if rank == (pp_world_size - 1) and chunk_id == 1:
+            input_tensor = local_input_buffer.pop(0)
+            local_input_buffer_pop_num[chunk_id] = local_input_buffer_pop_num[chunk_id] + 1
+            print("### steady stage 3 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, local_input_buffer_pop_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, local_input_buffer_pop_num[chunk_id], current_microbatch[chunk_id]))
+
+        else:
+            input_tensor = recv_forward(recv_tensor_shapes, configs[chunk_id], chunk_id)
+            recv_forward_num[chunk_id] = recv_forward_num[chunk_id] + 1
+            print("### steady stage 3 global_rank: {}, pp_rank: {}, chunk_id: {}, num_microbatches: {}, iter: {}, recv_forward_num: {}, cur_microbatch: {}\n".format(torch.distributed.get_rank(), rank, chunk_id, num_microbatches, i, recv_forward_num[chunk_id], current_microbatch[chunk_id]))
+
+        checkpoint_activations_microbatch = None
+        output_tensor, num_tokens = forward_step(
+            forward_step_func,
+            data_iterator[chunk_id],
+            model[chunk_id],
+            num_microbatches,
+            input_tensor,
+            forward_data_store,
+            configs[chunk_id],
+            collect_non_loss_data,
+            checkpoint_activations_microbatch,
+            check_first_val_step(first_val_step, forward_only, current_microbatch[chunk_id] == 0),
+            current_microbatch=current_microbatch[chunk_id],
+            encoder_decoder_xattn=encoder_decoder_xattn,
+        )
+        current_microbatch[chunk_id] = current_microbatch[chunk_id] + 1
+        total_num_tokens += num_tokens.item()
+
+        if forward_only:
+            send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+
+        else:
+            input_tensors[chunk_id].append(input_tensor)
+            output_tensors[chunk_id].append(output_tensor)
+            send_forward(output_tensor, send_tensor_shapes, configs[chunk_id], chunk_id)
+
+            output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+            input_tensor = input_tensors[chunk_id].pop(0)
+            output_tensor = output_tensors[chunk_id].pop(0)
+            if output_tensor[0].numel() != 1:
+                deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+
+            # if config.grad_sync_func is None or rank == 0:
+            #     enable_grad_sync()
+
+            WeightGradStore.split_bw = False
+            input_tensor_grad = backward_step(
+                input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+            )
+            input_tensors_grads[chunk_id].append(input_tensor_grad)
+            if rank != (pp_world_size - 1):
+                send_backward(input_tensors_grads[chunk_id].pop(0), send_tensor_shapes, configs[chunk_id], chunk_id=1)
+
+    # Run cooldown backward stage.
+    if not forward_only:
+        if rank == 0:
+            for i in range(pp_world_size - rank):
+                chunk_id = 0
+                parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+        
+                if i == pp_world_size - rank - 1:
+                    if configs[chunk_id].grad_sync_func is None or rank == 0:
+                        enable_grad_sync()
+                
+                input_tensor = input_tensors[chunk_id].pop(0)
+                output_tensor = output_tensors[chunk_id].pop(0)
+                if output_tensor[0].numel() != 1:
+                    deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+                
+                output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+
+                WeightGradStore.split_bw = False
+
+                input_tensor_grad = backward_step(
+                    input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                )
+
+        else:
+            for i in range(rank * 2 + 1):
+                chunk_id = i % 2
+                parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+
+                input_tensor = input_tensors[chunk_id].pop(0)
+                output_tensor = output_tensors[chunk_id].pop(0)
+                if output_tensor[0].numel() != 1:
+                    deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+                if rank == (pp_world_size - 1) and chunk_id == 0:
+                    output_tensor_grad = input_tensors_grads[1].pop(0)
+                else:
+                    output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+
+                WeightGradStore.split_bw = True
+
+                input_tensor_grad = backward_step(
+                    input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                )
+                WeightGradStore.flush()
+
+                input_tensors_grads[chunk_id].append(input_tensor_grad)
+                if rank != (pp_world_size - 1) or chunk_id != 1:
+                    send_backward(input_tensors_grads[chunk_id].pop(0), send_tensor_shapes, configs[chunk_id], chunk_id)
+
+            
+            for i in range(pp_world_size - rank - 1):
+                chunk_id = 0
+                parallel_state.set_virtual_pipeline_model_parallel_rank(chunk_id)
+
+                WeightGradStore.pop()
+
+                input_tensor = input_tensors[chunk_id].pop(0)
+                output_tensor = output_tensors[chunk_id].pop(0)
+                if output_tensor[0].numel() != 1:
+                    deallocate_output_tensor(output_tensor[0], configs[chunk_id].deallocate_pipeline_outputs)
+                output_tensor_grad = recv_backward(send_tensor_shapes, configs[chunk_id], chunk_id)
+
+                # if i == pp_world_size - rank - 2:
+
+                WeightGradStore.split_bw = True
+
+                input_tensor_grad = backward_step(
+                    input_tensor, output_tensor, output_tensor_grad, model_type, configs[chunk_id]
+                )
+                WeightGradStore.flush()
+
+                input_tensors_grads[chunk_id].append(input_tensor_grad)
+
+                send_backward(input_tensors_grads[chunk_id].pop(0), send_tensor_shapes, configs[chunk_id], chunk_id)
+
+
+        WeightGradStore.pop_all()  # W
+
+            # input_tensor_grad = backward_step(
+            #     input_tensor, output_tensor, output_tensor_grad, model_type, config
+            # )
+
+            # send_backward(input_tensor_grad, recv_tensor_shapes, config)
+
+        # Launch any remaining grad reductions.
+        if no_sync_context is not None:
+            enable_grad_sync()
+            for idx, sub_model in enumerate(model):
+                if configs[idx].grad_sync_func is not None:
+                    configs[idx].grad_sync_func(sub_model.parameters())
+    for idx, sub_model in enumerate(model):
+        if configs[idx].finalize_model_grads_func is not None and not forward_only:
+                # if .grad_sync_func is not None:
+                #     configs[idx].grad_sync_func(sub_model.parameters())
+    
 
         # If defer_embedding_wgrad_compute is enabled we need to do the
         # weight gradient GEMM's here.
-        finish_embedding_wgrad_compute(config, embedding_module)
+            finish_embedding_wgrad_compute(configs[idx], embedding_modules[idx])
 
         # Finalize model grads (perform full grad all-reduce / reduce-scatter for
         # data parallelism, layernorm all-reduce for sequence parallelism, and
         # embedding all-reduce for pipeline parallelism).
-        config.finalize_model_grads_func(
-            [model], total_num_tokens if config.calculate_per_token_loss else None
-        )
+            configs[idx].finalize_model_grads_func(
+                [sub_model], total_num_tokens/2 if configs[idx].calculate_per_token_loss else None
+            )
 
     if config.timers is not None:
         config.timers('forward-backward').stop()
