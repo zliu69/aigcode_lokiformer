@@ -927,7 +927,7 @@ class MambaMoEStackV3(MegatronModule):
         if parallel_state.is_pipeline_first_stage():
             offset = 0
             selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
-        elif not parallel_state.is_pipeline_first_stage():
+        elif not parallel_state.is_pipeline_last_stage():
             if num_layers_first_satge != 0:
                 offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
             else:

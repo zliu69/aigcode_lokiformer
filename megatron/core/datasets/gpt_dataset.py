@@ -17,11 +17,11 @@ from megatron.core.datasets.utils import Split
 from megatron.core.datasets.utils_s3 import S3Config, is_s3_path
 from megatron.core.utils import log_single_rank
 import transformers
-local_tokenizer = transformers.AutoTokenizer.from_pretrained(
-            pretrained_model_name_or_path="/sharedata/zyf/models/Qwen2.5-1.5B-Instruct", 
-            trust_remote_code=True,
-        )
-print("### local_tokenizer : {}\n".format(local_tokenizer))
+# local_tokenizer = transformers.AutoTokenizer.from_pretrained(
+#             pretrained_model_name_or_path="/sharedata/zyf/models/Qwen2.5-1.5B-Instruct", 
+#             trust_remote_code=True,
+#         )
+# print("### local_tokenizer : {}\n".format(local_tokenizer))
 logger = logging.getLogger(__name__)
 
 _PAD_TOKEN_ID = -1

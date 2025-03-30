@@ -88,13 +88,13 @@ case "${MODEL_SCALE}" in
         ;;
     "66b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        EXPERT_MODEL_PARALLEL_SIZE=2
-        PIPELINE_MODEL_PARALLEL_SIZE=16
-        NUM_LAYERS=32
+        EXPERT_MODEL_PARALLEL_SIZE=4
+        PIPELINE_MODEL_PARALLEL_SIZE=8
+        NUM_LAYERS=30
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=512
+        GLOBAL_BATCH_SIZE=1024
         ;;
     *)
         echo "Invalid version specified"
@@ -163,7 +163,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_local_specs_test_66b_wofp8_winf_wirecompute_womoerecompute_wimla_ep2pp16_4n32gpu_gbs512_seq4096_mbs1_zb2p"
+EXP_NAME="jamba_ofiicial_local_specs_test_66b_wofp8_winf_wirecompute_womoerecompute_wimla_ep4pp8_4n32gpu_gbs1024_seq4096_mbs2_zb2p"
 
 GROUP_NAME="mamba_moe_sample_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -313,7 +313,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 1
+    --micro-batch-size 2
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256
