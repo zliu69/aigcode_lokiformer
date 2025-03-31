@@ -126,7 +126,7 @@ class KnowledgeAttention(MegatronModule, ABC):
         )
 
         #Core att
-        print("### kn att Core att self.config:{}\n self.config.num_attention_heads:{}\nself.config.kv_channels :{}\n".format(self.config, self.config.num_attention_heads, self.config.kv_channels ))
+        # print("### kn att Core att self.config:{}\n self.config.num_attention_heads:{}\nself.config.kv_channels :{}\n".format(self.config, self.config.num_attention_heads, self.config.kv_channels ))
         self.core_attention = build_module(
             submodules.core_attention,
             config=self.config,
@@ -323,19 +323,19 @@ class KnowledgeAttention(MegatronModule, ABC):
         # Attention heads [sk, b, h] --> [sk, b, (np * 2 * hn)]
         bs = query_input.size(1)
         
-        print("### KnowledgeAttention get_query_key_value_tensors before kn_up_proj query_input: {}\n query_input shape: {},\n".format(query_input, query_input.shape))
+        # print("### KnowledgeAttention get_query_key_value_tensors before kn_up_proj query_input: {}\n query_input shape: {},\n".format(query_input, query_input.shape))
 
         query, _ = self.kn_up_proj(self.kn_layernorm(query_input))
 
-        print("### KnowledgeAttention get_query_key_value_tensors after kn_up_proj query: {}\n query shape: {},\n".format(query, query.shape))
+        # print("### KnowledgeAttention get_query_key_value_tensors after kn_up_proj query: {}\n query shape: {},\n".format(query, query.shape))
 
         new_tensor_shape_query = query.size()[:-1] + (
             self.num_attention_heads_per_partition,
             self.hidden_size_per_attention_head,
         )
     
-        query = query.view(*new_tensor_shape_query)
-        print("### KnowledgeAttention get_query_key_value_tensors after reshape query: {}\n query shape: {},\n".format(query, query.shape))
+        query = query.view(*new_tensor_shape_query).contiguous()
+        # print("### KnowledgeAttention get_query_key_value_tensors after reshape query: {}\n query shape: {},\n".format(query, query.shape))
 
         new_tensor_shape_kv = (
             self.config.knowledge_block_fields_num,
@@ -344,20 +344,27 @@ class KnowledgeAttention(MegatronModule, ABC):
             self.hidden_size_per_attention_head,
         )
         
-        print("### KnowledgeAttention self.key_matrix: {}\n self.key_matrix: {},\n".format(self.key_matrix, self.key_matrix.shape))
+        # print("### KnowledgeAttention self.key_matrix: {}\n self.key_matrix: {},\n".format(self.key_matrix, self.key_matrix.shape))
         if self.tensor_model_parallel_size > 1:
-            key = self.key_matrix[:,self.rank * self.num_attention_heads_per_partition : self.rank * self.num_attention_heads_per_partition + self.num_attention_heads_per_partition,:].unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv)
+            key = self.key_matrix[:,self.rank * self.num_attention_heads_per_partition : self.rank * self.num_attention_heads_per_partition + self.num_attention_heads_per_partition,:].unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv).contiguous()
 
-            print("### KnowledgeAttention get_query_key_value_tensors key: {}\n key shape: {},\n".format(key, key.shape))
+            # print("### KnowledgeAttention get_query_key_value_tensors key: {}\n key shape: {},\n".format(key, key.shape))
 
-            value = self.value_matrix[:,self.rank * self.num_attention_heads_per_partition : self.rank * self.num_attention_heads_per_partition + self.num_attention_heads_per_partition,:].unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv)
+            value = self.value_matrix[:,self.rank * self.num_attention_heads_per_partition : self.rank * self.num_attention_heads_per_partition + self.num_attention_heads_per_partition,:].unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv).contiguous()
 
         else:
-            key = self.key_matrix.unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv)
+            if bs > 1:
+                key = self.key_matrix.unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv).contiguous()
 
-            print("### KnowledgeAttention get_query_key_value_tensors key: {}\n key shape: {},\n".format(key, key.shape))
+                # print("### KnowledgeAttention get_query_key_value_tensors key: {}\n key shape: {},\n".format(key, key.shape))
 
-            value = self.value_matrix.unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv)
+                value = self.value_matrix.unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv).contiguous()
+            else:
+                key = self.key_matrix.unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv).contiguous().clone()
+
+                # print("### KnowledgeAttention get_query_key_value_tensors key: {}\n key shape: {},\n".format(key, key.shape))
+
+                value = self.value_matrix.unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv).contiguous().clone()
 
 
         return query, key, value
@@ -428,7 +435,7 @@ class KnowledgeAttention(MegatronModule, ABC):
         # 4. x_new=attout(att)
 
         query, key, value = self.get_query_key_value_tensors(hidden_states)
-        print("### forward q: {}, k: {}, v:{}\n".format(query.shape, key.shape, value.shape))
+        # print("### forward q: {}, k: {}, v:{}\n".format(query.shape, key.shape, value.shape))
         core_attn_out = self.core_attention(
             query,
             key,

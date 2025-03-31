@@ -707,12 +707,15 @@ def setup_model_and_optimizer(model_provider_func,
     for f in dataclasses.fields(OptimizerConfig):
         if hasattr(args, f.name):
             kwargs[f.name] = getattr(args, f.name)
-    config = OptimizerConfig(**kwargs)
-    config.timers = timers
-    optimizer = get_megatron_optimizer(config, model, no_wd_decay_cond,
-                                       scale_lr_cond, lr_mult)
-    opt_param_scheduler = get_optimizer_param_scheduler(optimizer)
-
+    if not args.skip_train:
+        config = OptimizerConfig(**kwargs)
+        config.timers = timers
+        optimizer = get_megatron_optimizer(config, model, no_wd_decay_cond,
+                                        scale_lr_cond, lr_mult)
+        opt_param_scheduler = get_optimizer_param_scheduler(optimizer)
+    else:
+        optimizer = None
+        opt_param_scheduler = None
     if args.moe_use_upcycling:
         torch.distributed.barrier()
         assert not checkpoint_exists(
@@ -742,7 +745,43 @@ def setup_model_and_optimizer(model_provider_func,
             optimizer.reload_model_params()
         print_rank_0(f'Upcycled checkpoint saved to {args.save}')
 
-    if (args.load is not None or args.pretrained_checkpoint is not None) and not args.moe_use_upcycling:
+    if args.jamba_use_upcycling:
+        torch.distributed.barrier()
+        assert not checkpoint_exists(
+            args.save
+        ), ("The upcycling destination directory already exists. "
+            "Please check if --jamba-use-upcycling is mistakenly enabled. "
+            "Upcycling should only be set for the first run when converting the dense model. "
+            "All subsequent runs should remove this flag. ")
+        num_layers = args.num_layers
+        encoder_num_layers = args.encoder_num_layers
+        decoder_num_layers = args.decoder_num_layers
+        args.encoder_num_layers = args.old_encoder_num_layers
+        args.decoder_num_layers = args.old_decoder_num_layers
+        args.num_layers = args.old_num_layers
+        # expert_model_parallel_size = args.expert_model_parallel_size
+        # args.expert_model_parallel_size = 1
+        old_jamba_model_for_upcycling = get_model(model_provider_func, model_type)
+        # args.num_experts = num_experts
+        # args.expert_model_parallel_size = expert_model_parallel_size
+        args.num_layers = num_layers
+        args.encoder_num_layers = encoder_num_layers
+        args.decoder_num_layers = decoder_num_layers
+        _, args.num_floating_point_operations_so_far = upcycling_utils.load_and_upcycle_model_jamba(
+            load_checkpoint,
+            unwrapped_model,
+            old_jamba_model_for_upcycling,
+            load_kwargs = {'model': old_jamba_model_for_upcycling, 'optimizer': None, 'opt_param_scheduler': None}
+        )
+        args.iteration = 1
+        save_checkpoint(args.iteration, model, None, None, args.num_floating_point_operations_so_far)
+        torch.distributed.barrier()
+        del old_jamba_model_for_upcycling
+        if (args.fp16 or args.bf16) and optimizer is not None:
+            optimizer.reload_model_params()
+        print_rank_0(f'Upcycled checkpoint saved to {args.save}')
+
+    if (args.load is not None or args.pretrained_checkpoint is not None) and not args.moe_use_upcycling and not args.jamba_use_upcycling:
         one_logger and one_logger.log_metrics({
             'load_checkpoint_start_time': one_logger_utils.get_timestamp_in_ms()
         })

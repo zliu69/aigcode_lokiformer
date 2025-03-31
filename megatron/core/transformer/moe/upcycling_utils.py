@@ -1,6 +1,9 @@
 # Copyright (c) 2022-2024, NVIDIA CORPORATION.  All rights reserved.
 """ Helpers for converting a dense model to a MoE model in runtime """
+import torch.distributed
 from megatron.core import mpu
+import torch
+import re
 
 
 def _get_keys_endswith(model, suffix):
@@ -134,6 +137,49 @@ def _covert_to_moe_state_dict(state_dict, moe_model):
     return new_state_dict
 
 
+def _covert_to_new_state_dict(state_dict, new_model):
+    """
+    Convert a dense model's state_dict to a MoE model's state_dict.
+
+    This function takes the state dictionary of a dense model and modifies it to fit the
+    structure required by a Mixture of Experts model. It handles the necessary
+    transformations for weights and biases specific to the MoE architecture.
+
+    Args:
+        state_dict (dict): The dense model's state_dict.
+        moe_model (nn.Module): The MoE model instance from which to get the submodule
+                               and state_dict, must be a model without FP16 and/or
+                               DDP wrapper.
+
+    Returns:
+        dict: The converted MoE model state_dict, ready for use in the MoE architecture.
+    """
+
+    # mlp = new_model.get_submodule('decoder.layers.0.mlp')
+
+    new_model_state_dict = new_model.state_dict()
+    new_state_dict = state_dict.copy()
+    layer_num_pattern = re.compile(r'layers\.(\d+)')
+    
+    for key in state_dict:
+        if key in new_model_state_dict:
+            print("### rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+        if "decoder.layers" in key:
+            match = layer_num_pattern.search(key)
+            original_layer_num = int(match.group(1))
+            new_layer_num = original_layer_num + 4
+            new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
+            
+        else:
+            print("### no layers rank: {}, key: {}\n".format(torch.distributed.get_rank(), key))
+            new_key = key
+        print("### rank: {}, origin key: {}, new key: {}, old_param: {}\n".format(torch.distributed.get_rank(), key, new_key, state_dict[key]))
+        new_state_dict[key] = state_dict[key]
+        new_state_dict[new_key] = state_dict[key]
+
+    return new_state_dict
+
+
 def upcycle_state_dict(moe_model, dense_model):
     """
     Convert a dense model's state_dict to a MoE model's state_dict.
@@ -162,6 +208,35 @@ def upcycle_state_dict(moe_model, dense_model):
             )
     return state_dict
 
+def upcycle_state_dict_v2(new_model, old_model):
+    """
+    Convert a dense model's state_dict to a MoE model's state_dict.
+
+    This function facilitates the conversion of the state_dict from a dense model to
+    a MoE model, ensuring that the parameters are correctly mapped for each model.
+
+    Args:
+        moe_model (nn.Module): The MoE model, must be a model without FP16 and/or DDP wrapper.
+        dense_model (nn.Module): The dense model instance.
+
+    Returns:
+        dict: A dictionary containing the converted state_dict for the MoE model.
+    """
+
+    state_dict = {}
+    if len(new_model) == 1:
+        print("### upcycle_state_dict new model len: 1\n")
+        assert len(old_model) == 1
+        state_dict['model'] = _covert_to_new_state_dict(old_model[0].state_dict(), new_model[0])
+    else:
+        print("### upcycle_state_dict new model len: {}\n".format(len(new_model)))
+        assert len(new_model) == len(old_model)
+        for i in range(len(new_model)):
+            mpu.set_virtual_pipeline_model_parallel_rank(i)
+            state_dict['model%d' % i] = _covert_to_new_state_dict(
+                old_model[i].state_dict(), new_model[i]
+            )
+    return state_dict
 
 def load_and_upcycle_model(
     load_dense_ckpt_func, moe_model, dense_model, strict=True, load_args=(), load_kwargs={}
@@ -192,5 +267,42 @@ def load_and_upcycle_model(
         for i in range(len(moe_model)):
             mpu.set_virtual_pipeline_model_parallel_rank(i)
             moe_model[i].load_state_dict(state_dict['model%d' % i], strict=strict)
+
+    return iteration, num_floating_point_operations_so_far
+
+
+def load_and_upcycle_model_jamba(
+    load_dense_ckpt_func, new_model, old_model, strict=True, load_args=(), load_kwargs={}
+):
+    """
+    Load a dense model checkpoint and convert it to a MoE model.
+
+    This function loads a checkpoint for a dense model and converts it to the MoE model format,
+    allowing for the integration of the dense model's parameters into the MoE architecture.
+
+    Args:
+        load_dense_ckpt_func (callable): The function to load the dense model checkpoint.
+        moe_model (nn.Module): The MoE model instance.
+        dense_model (nn.Module): The dense model instance.
+        strict (bool): Whether to strictly load the state dictionary (default is True).
+        load_args (tuple): Positional arguments to pass to the loading function.
+        load_kwargs (dict): Keyword arguments to pass to the loading function.
+    """
+
+    iteration, num_floating_point_operations_so_far = load_dense_ckpt_func(
+        *load_args, **load_kwargs
+    )
+    
+    print("### rank: {}, old model state_dict: {}\n".format(torch.distributed.get_rank(), old_model[0].state_dict()))
+    print("### rank: {}, new model state_dict: {}\n".format(torch.distributed.get_rank(), new_model[0].state_dict()))
+    state_dict = upcycle_state_dict_v2(new_model, old_model)
+    if len(new_model) == 1:
+        print("### load_and_upcycle_model_jamba new model len: 1\n")
+        new_model[0].load_state_dict(state_dict['model'], strict=strict)
+    else:
+        print("### load_and_upcycle_model_jamba new model len: {}\n".format(len(new_model)))
+        for i in range(len(new_model)):
+            mpu.set_virtual_pipeline_model_parallel_rank(i)
+            new_model[i].load_state_dict(state_dict['model%d' % i], strict=strict)
 
     return iteration, num_floating_point_operations_so_far

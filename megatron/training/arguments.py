@@ -827,6 +827,16 @@ def validate_args(args, defaults={}):
             args.no_load_rng = True
             print('Warning: disabling --no-load-rng for upcycling.')
 
+    # jamba upcycling check
+    if args.jamba_use_upcycling:
+        assert args.save is not None, "When using upcycling, the --save option must be specified."
+        if not args.no_load_optim:
+            args.no_load_optim = True
+            print('Warning: disabling --no-load-optim for upcycling.')
+        if not args.no_load_rng:
+            args.no_load_rng = True
+            print('Warning: disabling --no-load-rng for upcycling.')
+
     # Optimizer CPU offload check
     if args.optimizer_cpu_offload:
         assert args.use_precision_aware_optimizer, (
@@ -1055,6 +1065,16 @@ def _add_network_size_args(parser):
                        help='Number of encoder transformer layers.')
     group.add_argument('--decoder-num-layers', type=int, default=None,
                        help='Number of decoder transformer layers.')
+    group.add_argument('--old-num-layers', type=int, default=None,
+                       help='Number of transformer layers.')
+    group.add_argument('--old-encoder-num-layers', type=int, default=None,
+                       help='Number of encoder transformer layers.')
+    group.add_argument('--old-decoder-num-layers', type=int, default=None,
+                       help='Number of decoder transformer layers.')
+    group.add_argument('--old-pp-num', type=int, default=None,
+                       help='Number of old pipeline parallel size.')
+    group.add_argument('--old-ep-num', type=int, default=None,
+                       help='Number of old experts parallel size.')
     group.add_argument('--hidden-size', type=int, default=None,
                        help='Tansformer hidden size.')
     group.add_argument('--ffn-hidden-size', type=int, default=None,
@@ -2313,6 +2333,9 @@ def _add_moe_args(parser):
     
     group.add_argument('--num-shared-experts', type=int, default=1,
                        help='Number of share experts.')
+    
+    group.add_argument('--jamba-use-upcycling', action='store_true',
+                       help='Load a checkpoint of a jamba model, convert it into an deeper or wider jamba model, and save the converted model to the path specified by --save. ')
 
     # Conv att
     group.add_argument('--input-conv-freq', type=int, default=None,
