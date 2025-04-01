@@ -2740,6 +2740,8 @@ def forward_backward_pipelining_without_interleaving(
                 if num_microbatches_remaining + i >= rank:
                     WeightGradStore.pop()  # W
 
+        if rank == 0:
+            print(WeightGradStore.weight_grad_queue.qsize())
         WeightGradStore.pop_all()  # W
 
             # input_tensor_grad = backward_step(

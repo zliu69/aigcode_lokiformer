@@ -1,5 +1,7 @@
 # Copyright (c) 2024, NVIDIA CORPORATION.  All rights reserved.
 """Pretrain Mamba."""
+from patchs import patch
+patch(dpsk_fp8=False, zb2p=True)
 
 import os
 import torch

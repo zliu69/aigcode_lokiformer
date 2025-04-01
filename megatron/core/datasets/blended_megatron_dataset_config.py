@@ -103,7 +103,6 @@ class BlendedMegatronDatasetConfig:
                 )
             split_vector = parse_and_normalize_split(self.split)
             self.split_matrix = convert_split_vector_to_split_matrix(split_vector)
-            # print("### BlendedMegatronDatasetConfig post init self.split_matrix: {}\n".format(self.split_matrix))
             log_single_rank(logger, logging.INFO, f"Let split_matrix = {self.split_matrix}")
 
 

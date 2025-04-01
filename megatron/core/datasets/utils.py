@@ -1,10 +1,8 @@
 # Copyright (c) 2022, NVIDIA CORPORATION. All rights reserved.
 
-from megatron.global_vars import print_rank_0
 import logging
 from enum import Enum
 from typing import List, Optional, Tuple
-
 
 import numpy
 import torch
@@ -59,8 +57,6 @@ def get_blend_from_list(
     Returns:
         Optional[Tuple[List[str], Optional[List[float]]]]: The blend, consisting of a list of dataset prefixes and optionally a list of dataset weights, e.g. [["path/to/dataset_1_prefix", "path/to/dataset_2_prefix"], [30.0, 70.0]].
     """
-    # print_rank_0(f"############# blend type: {type(blend)}")
-    # print_rank_0(f"############# blend: {blend}")
     if blend is None:
         return None
 
@@ -87,6 +83,5 @@ def get_blend_from_list(
             raw_prefix_per_dataset = blend
 
     prefix_per_dataset = [rppd.strip() for rppd in raw_prefix_per_dataset]
-    # print_rank_0(f"############# prefix_per_dataset: {prefix_per_dataset}")
-    # print_rank_0(f"############# weight_per_dataset: {weight_per_dataset}")
+
     return prefix_per_dataset, weight_per_dataset

@@ -558,7 +558,6 @@ class IndexedDataset(torch.utils.data.Dataset):
         """
         idx_path = get_idx_path(path_prefix)
         bin_path = get_bin_path(path_prefix)
-        # print("### IndexedDataset idx_path: {}\n bin_path: {}\n".format(idx_path, bin_path))
         if s3_config is None:
             assert os.path.exists(idx_path) and os.path.exists(
                 bin_path
@@ -813,8 +812,11 @@ class IndexedDatasetBuilder(object):
         assert index.dtype == self.dtype
 
         offset = len(self.sequence_lengths)
-        self.sequence_lengths.extend(index.sequence_lengths)
-        self.document_indices.extend((offset + index.document_indices)[1:])
+        # self.sequence_lengths.extend(index.sequence_lengths)
+        # self.document_indices.extend((offset + index.document_indices)[1:])
+
+        self.sequence_lengths.extend(index.sequence_lengths.tolist())
+        self.document_indices.extend((offset + index.document_indices)[1:].tolist())
 
         if self.multimodal:
             self.sequence_modes.extend(index.sequence_modes)
