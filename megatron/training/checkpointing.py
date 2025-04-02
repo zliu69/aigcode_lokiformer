@@ -189,14 +189,14 @@ def get_checkpoint_name_with_diff_p(checkpoints_path, iteration, release=False,
                             f'mp_rank_{tensor_rank:02d}')
     else:
         common_path = os.path.join(checkpoints_path, directory,
-                f'mp_rank_{tensor_rank:02d}_{(pipeline_rank // (pipeline_parallel/old_pp_num)):03d}')
+                f'mp_rank_{tensor_rank:02d}_{int(pipeline_rank // (mpu.get_pipeline_model_parallel_world_size()//old_pp_num)):03d}')
 
     if expert_parallel:
         if old_ep_num is not None:
-            common_path = common_path + f'_{(expert_rank//(expert_parallel/old_ep_num)):03d}'
+            common_path = common_path + f'_{int(expert_rank//(mpu.get_expert_model_parallel_world_size()//old_ep_num)):03d}'
         else:
             common_path = common_path + f'_{expert_rank:03d}'
-
+    # print("### get_checkpoint_name_with_diff_p pp_rank: {}, ep_rank: {}, path: {}\n".format(mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), os.path.join(common_path, basename)))
     return os.path.join(common_path, basename)
 
 
@@ -285,7 +285,7 @@ def read_metadata(tracker_filename):
                 print_rank_0('ERROR: Invalid metadata file {}. Exiting'.format(
                     tracker_filename))
                 sys.exit()
-    assert iteration > 0 or release, 'error parsing metadata file {}'.format(
+    assert iteration >= 0 or release, 'error parsing metadata file {}'.format(
         tracker_filename)
 
     # Get the max iteration retrieved across the ranks.
@@ -1252,34 +1252,74 @@ def _convert_to_new_state_dict_with_diff_p(state_dict, new_model):
     pp_rank = mpu.get_pipeline_model_parallel_rank()
     
     ep_multiple_num = mpu.get_expert_model_parallel_world_size() // args.old_ep_num if args.old_ep_num is not None else 1
+
     ep_rank = mpu.get_expert_model_parallel_rank()
+
+    # print("### ep size: {}, ep rank: {}, ep group: {}, rank: {}\n".format(mpu.get_expert_model_parallel_world_size(), mpu.get_expert_model_parallel_rank(), torch.distributed.get_process_group_ranks(mpu.get_expert_model_parallel_group()), torch.distributed.get_rank()))
 
     new_model_state_dict = new_model.state_dict().copy()
     new_state_dict = state_dict.copy()
     layer_num_pattern = re.compile(r'layers\.(\d+)')
     exp_weight_pattern = re.compile(r'weight(\d+)$')
-    
-    for key in new_model_state_dict:
-        if key in new_state_dict:
-            print("### rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
-            if "decoder.layers" in key:
-                match = layer_num_pattern.search(key)
-                original_layer_num = int(match.group(1))
-                new_layer_num = original_layer_num + (pp_rank % pp_multiple_num) * 2 ### layer per pp rank
-                new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
+    # print("### new model state dict: {}, ckpt model state dict: {}\n".format(new_model_state_dict, new_state_dict))
+    for key in new_model.state_dict():
+        # if key in new_state_dict:
+            # print("### rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+        if "decoder.layers" in key:
+            match = layer_num_pattern.search(key)
+            original_layer_num = int(match.group(1))
+            new_layer_num = original_layer_num + (pp_rank % pp_multiple_num) * 4 ### layer per pp rank
+            new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
+            
+            if "mlp.experts." in key:
+                match = exp_weight_pattern.search(new_key)
+                original_weight_num = int(match.group(1))
+                weight_list = []
+                if original_weight_num == 1:
+                    base_name_prefix = new_key[:match.start()]
+                    # print("### base_name_prefix: {}\n".format(base_name_prefix))
+                    for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
+                        weight_name = f"{base_name_prefix}linear_fc1.weight{exp_num}"
+                        if weight_name in new_state_dict:
+                            # print("### weight name fc1: {}\n".format(weight_name))
+                            weight_list.append(new_state_dict[weight_name])
+                        else:
+                            print("### weight matrix doesnt exist: {}\n".format(weight_name))
+                    
+
+                    new_model_state_dict[key] = torch.transpose(torch.cat(weight_list, dim=0), 1, 0)
                 
-                if "mlp.experts." in key:
-                    match = exp_weight_pattern.search(new_key)
-                    original_exp_num = int(match.group(1))
-                    new_exp_num = original_exp_num + (ep_rank % ep_multiple_num) * 4 ### ep per ep rank
-                    new_key = exp_weight_pattern.sub(f'weight{new_exp_num}', new_key)
-                
-                print("### rank: {}, origin key: {}, new key: {}, pp_rank: {}, ep_rank: {}, old_param: {}\n".format(torch.distributed.get_rank(), key, new_key, pp_rank, ep_rank, state_dict[new_key]))
+                else:
+                    base_name_prefix = new_key[:match.start()]
+                    # print("### base_name_prefix: {}\n".format(base_name_prefix))
+                    for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
+                        weight_name = f"{base_name_prefix}linear_fc2.weight{exp_num}"
+                        if weight_name in new_state_dict:
+                            # print("### weight name fc2: {}\n".format(weight_name))
+                            weight_list.append(new_state_dict[weight_name])
+                        else:
+                            print("### weight matrix doesnt exist: {}\n".format(weight_name))
+                    
+
+                    new_model_state_dict[key] = torch.transpose(torch.cat(weight_list, dim=1), 1, 0)
+
+                continue
+
+                # new_exp_num = original_exp_num + () * 4 ### ep per ep rank
+                # new_key = exp_weight_pattern.sub(f'weight{new_exp_num}', new_key)
+            
+            # print("### rank: {}, origin key: {}, new key: {}, pp_rank: {}, ep_rank: {}, old_param: {}\n".format(torch.distributed.get_rank(), key, new_key, pp_rank, ep_rank, state_dict[new_key]))
+            if new_key in state_dict:
                 new_model_state_dict[key] = state_dict[new_key]
             else:
-                print("### no layers rank: {}, key: {}\n".format(torch.distributed.get_rank(), key))
-                new_key = key
+                print("### new key not in state_dict: {}\n".format(new_key))
+        else:
+            # print("### no layers rank: {}, key: {}\n".format(torch.distributed.get_rank(), key))
+            new_key = key
+            if new_key in state_dict:
                 new_model_state_dict[key] = state_dict[new_key]
+            else:
+                print("### new key not in state_dict: {}\n".format(new_key))
             # new_state_dict[key] = state_dict[key]
             # new_state_dict[new_key] = state_dict[key]
 
@@ -1429,12 +1469,13 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
             load_dir, args, rank0=False, checkpointing_context=checkpointing_context,
             **load_kwargs
         )
+        # print("### rank: {}, origin loading state_dict model: {}\n".format(torch.distributed.get_rank(), state_dict['model']))
     else:
         state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint(
             load_dir, args, rank0=False, checkpointing_context=checkpointing_context,
             **load_kwargs
         )
-    # print("### rank: {}, state_dict: {}\n".format(torch.distributed.get_rank(), state_dict))
+
     # Checkpoint not loaded.
     if state_dict is None:
         # Iteration and num_floating_point_operations_so_far default to 0.
@@ -1449,6 +1490,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
     else:
         try:
             iteration = state_dict['iteration']
+            iteration = 0
         except KeyError:
             try:  # Backward compatible with older checkpoints
                 iteration = state_dict['total_iters']
@@ -1480,11 +1522,37 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
     
 
     if not skip_load_to_model_and_opt:
+        
         if len(model) == 1:
             if (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() != args.old_pp_num) or (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() != args.old_ep_num):
+                # for key in state_dict['model']:
+                #     if isinstance(state_dict['model'][key], torch.Tensor):
+                        # print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin old model state_dict k: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, state_dict['model'][key].shape, state_dict['model'][key]))
                 state_dict['model'] = _convert_to_new_state_dict_with_diff_p(state_dict['model'], model[0])
+
+                # for key in state_dict['model']:
+                #     if isinstance(state_dict['model'][key], torch.Tensor):
+                #         print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin old model state_dict k after: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, state_dict['model'][key].shape, state_dict['model'][key]))
+                
+                # print("### load checkpoint rank: {}, old model state_dict: {}\n".format(torch.distributed.get_rank(), state_dict['model']))
+                # print("### load checkpoint rank: {}, new model state_dict: {}\n".format(torch.distributed.get_rank(), model[0].state_dict()))
+                new_state = model[0].state_dict()
+                # for key in new_state:
+                #     if isinstance(new_state[key], torch.Tensor):
+                #         print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin new model state_dict k: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, new_state[key].shape, new_state[key]))
+                
+                model[0].load_state_dict(state_dict['model'], strict=strict)
+                new_state_after = model[0].state_dict()
+                # for key in new_state_after:
+                #     if isinstance(new_state_after[key], torch.Tensor):
+                #         print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin new model state_dict k after: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, new_state_after[key].shape, new_state_after[key]))
+                
             else:
                 model[0].load_state_dict(state_dict['model'], strict=strict)
+                new_state_after = model[0].state_dict()
+                # for key in new_state_after:
+                #     if isinstance(new_state_after[key], torch.Tensor):
+                #         print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin new model state_dict k after: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, new_state_after[key].shape, new_state_after[key]))
         else:
             for i in range(len(model)):
                 mpu.set_virtual_pipeline_model_parallel_rank(i)

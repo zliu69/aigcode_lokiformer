@@ -439,7 +439,7 @@ def get_gpt_layer_with_local_spec(
         return ModuleSpec(
                 module=TransformerLayerV2,
                 submodules=TransformerLayerSubmodulesV2(
-                    input_layernorm=TENorm,
+                    input_layernorm=LNImpl,
                     self_attention=ModuleSpec(
                         module=MLASelfAttentionV3,
                         params={"attn_mask_type": AttnMaskType.causal},

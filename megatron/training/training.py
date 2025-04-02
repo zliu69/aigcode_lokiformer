@@ -756,6 +756,10 @@ def setup_model_and_optimizer(model_provider_func,
         num_layers = args.num_layers
         encoder_num_layers = args.encoder_num_layers
         decoder_num_layers = args.decoder_num_layers
+        decoder_first_pipeline_num_layers = args.decoder_first_pipeline_num_layers 
+        decoder_last_pipeline_num_layers = args.decoder_last_pipeline_num_layers 
+        args.decoder_first_pipeline_num_layers = args.old_decoder_first_pipeline_num_layers
+        args.decoder_last_pipeline_num_layers = args.old_decoder_last_pipeline_num_layers
         args.encoder_num_layers = args.old_encoder_num_layers
         args.decoder_num_layers = args.old_decoder_num_layers
         args.num_layers = args.old_num_layers
@@ -767,14 +771,17 @@ def setup_model_and_optimizer(model_provider_func,
         args.num_layers = num_layers
         args.encoder_num_layers = encoder_num_layers
         args.decoder_num_layers = decoder_num_layers
+        args.decoder_first_pipeline_num_layers = decoder_first_pipeline_num_layers
+        args.decoder_last_pipeline_num_layers = decoder_last_pipeline_num_layers
         _, args.num_floating_point_operations_so_far = upcycling_utils.load_and_upcycle_model_jamba(
             load_checkpoint,
             unwrapped_model,
             old_jamba_model_for_upcycling,
-            load_kwargs = {'model': old_jamba_model_for_upcycling, 'optimizer': None, 'opt_param_scheduler': None}
+            load_kwargs = {'model': old_jamba_model_for_upcycling, 'optimizer': None, 'opt_param_scheduler': None},
+            version=0 if (args.old_pp_num is not None or args.old_ep_num is not None) else 1
         )
-        args.iteration = 1
-        save_checkpoint(args.iteration, model, None, None, args.num_floating_point_operations_so_far)
+        args.iteration = 0
+        save_checkpoint(args.iteration, model, None, None, 0)
         torch.distributed.barrier()
         del old_jamba_model_for_upcycling
         if (args.fp16 or args.bf16) and optimizer is not None:
@@ -1942,6 +1949,7 @@ def build_train_valid_test_data_loaders(
     print_rank_0('> building train, validation, and test datasets ...')
 
     # Backward compatibility, assume fixed batch size.
+    print_rank_0("### build_train_valid_test_data_loaders args: {}".format(args))
     if args.iteration > 0 and args.consumed_train_samples == 0:
         assert args.train_samples is None, \
             'Only backward compatiblity support for iteration-based training'

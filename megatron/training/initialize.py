@@ -59,7 +59,7 @@ def initialize_megatron(
         assert args.ckpt_convert_save is not None
         assert args.load is not None
         args.exit_on_missing_checkpoint = True
-
+    # print("### initialize megatron args_default: {}, args: {}\n".format(args_defaults, args))
     if args.use_checkpoint_args or args_defaults.get("use_checkpoint_args", False):
         assert args.load is not None, "--use-checkpoint-args requires --load argument"
         assert (

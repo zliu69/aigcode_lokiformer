@@ -1075,6 +1075,10 @@ def _add_network_size_args(parser):
                        help='Number of old pipeline parallel size.')
     group.add_argument('--old-ep-num', type=int, default=None,
                        help='Number of old experts parallel size.')
+    group.add_argument('--old-decoder-first-pipeline-num-layers', type=int, default=None,
+                       help='Number of old pipeline first stage layers num.')
+    group.add_argument('--old-decoder-last-pipeline-num-layers', type=int, default=None,
+                       help='Number of old pipeline last stage layers num.')
     group.add_argument('--hidden-size', type=int, default=None,
                        help='Tansformer hidden size.')
     group.add_argument('--ffn-hidden-size', type=int, default=None,

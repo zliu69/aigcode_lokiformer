@@ -162,8 +162,8 @@ def _covert_to_new_state_dict(state_dict, new_model):
     layer_num_pattern = re.compile(r'layers\.(\d+)')
     
     for key in state_dict:
-        if key in new_model_state_dict:
-            print("### rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+        # if key in new_model_state_dict:
+        #     print("### rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
         if "decoder.layers" in key:
             match = layer_num_pattern.search(key)
             original_layer_num = int(match.group(1))
@@ -171,11 +171,58 @@ def _covert_to_new_state_dict(state_dict, new_model):
             new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
             
         else:
-            print("### no layers rank: {}, key: {}\n".format(torch.distributed.get_rank(), key))
+            # print("### no layers rank: {}, key: {}\n".format(torch.distributed.get_rank(), key))
             new_key = key
-        print("### rank: {}, origin key: {}, new key: {}, old_param: {}\n".format(torch.distributed.get_rank(), key, new_key, state_dict[key]))
+        # print("### rank: {}, origin key: {}, new key: {}, old_param: {}\n".format(torch.distributed.get_rank(), key, new_key, state_dict[key]))
         new_state_dict[key] = state_dict[key]
         new_state_dict[new_key] = state_dict[key]
+
+    return new_state_dict
+
+
+def _covert_to_new_state_dict_v2(state_dict, new_model):
+    """
+    Convert a dense model's state_dict to a MoE model's state_dict.
+
+    This function takes the state dictionary of a dense model and modifies it to fit the
+    structure required by a Mixture of Experts model. It handles the necessary
+    transformations for weights and biases specific to the MoE architecture.
+
+    Args:
+        state_dict (dict): The dense model's state_dict.
+        moe_model (nn.Module): The MoE model instance from which to get the submodule
+                               and state_dict, must be a model without FP16 and/or
+                               DDP wrapper.
+
+    Returns:
+        dict: The converted MoE model state_dict, ready for use in the MoE architecture.
+    """
+
+    # mlp = new_model.get_submodule('decoder.layers.0.mlp')
+
+    new_model_state_dict = new_model.state_dict()
+    new_state_dict = state_dict.copy()
+    layer_num_pattern = re.compile(r'layers\.(\d+)')
+    
+    for key in state_dict:
+        if key in new_model_state_dict:
+            # print("### rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+        # if "decoder.layers" in key:
+        #     match = layer_num_pattern.search(key)
+        #     original_layer_num = int(match.group(1))
+        #     new_layer_num = original_layer_num + 4
+        #     new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
+            
+        # else:
+        #     print("### no layers rank: {}, key: {}\n".format(torch.distributed.get_rank(), key))
+            new_key = key
+            # print("### rank: {}, origin key: {}, new key: {}, old_param: {}\n".format(torch.distributed.get_rank(), key, new_key, state_dict[key]))
+            # new_state_dict[key] = state_dict[key]
+            new_state_dict[new_key] = state_dict[key]
+        else:
+            # print("### rank: {}, key: {}, not in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+            param = new_state_dict.pop(key)
+            param = None
 
     return new_state_dict
 
@@ -225,11 +272,11 @@ def upcycle_state_dict_v2(new_model, old_model):
 
     state_dict = {}
     if len(new_model) == 1:
-        print("### upcycle_state_dict new model len: 1\n")
+        # print("### upcycle_state_dict new model len: 1\n")
         assert len(old_model) == 1
         state_dict['model'] = _covert_to_new_state_dict(old_model[0].state_dict(), new_model[0])
     else:
-        print("### upcycle_state_dict new model len: {}\n".format(len(new_model)))
+        # print("### upcycle_state_dict new model len: {}\n".format(len(new_model)))
         assert len(new_model) == len(old_model)
         for i in range(len(new_model)):
             mpu.set_virtual_pipeline_model_parallel_rank(i)
@@ -237,6 +284,38 @@ def upcycle_state_dict_v2(new_model, old_model):
                 old_model[i].state_dict(), new_model[i]
             )
     return state_dict
+
+
+def upcycle_state_dict_v3(new_model, old_model):
+    """
+    Convert a dense model's state_dict to a MoE model's state_dict.
+
+    This function facilitates the conversion of the state_dict from a dense model to
+    a MoE model, ensuring that the parameters are correctly mapped for each model.
+
+    Args:
+        moe_model (nn.Module): The MoE model, must be a model without FP16 and/or DDP wrapper.
+        dense_model (nn.Module): The dense model instance.
+
+    Returns:
+        dict: A dictionary containing the converted state_dict for the MoE model.
+    """
+
+    state_dict = {}
+    if len(new_model) == 1:
+        # print("### upcycle_state_dict new model len: 1\n")
+        assert len(old_model) == 1
+        state_dict['model'] = _covert_to_new_state_dict_v2(old_model[0].state_dict(), new_model[0])
+    else:
+        # print("### upcycle_state_dict new model len: {}\n".format(len(new_model)))
+        assert len(new_model) == len(old_model)
+        for i in range(len(new_model)):
+            mpu.set_virtual_pipeline_model_parallel_rank(i)
+            state_dict['model%d' % i] = _covert_to_new_state_dict_v2(
+                old_model[i].state_dict(), new_model[i]
+            )
+    return state_dict
+
 
 def load_and_upcycle_model(
     load_dense_ckpt_func, moe_model, dense_model, strict=True, load_args=(), load_kwargs={}
@@ -272,7 +351,7 @@ def load_and_upcycle_model(
 
 
 def load_and_upcycle_model_jamba(
-    load_dense_ckpt_func, new_model, old_model, strict=True, load_args=(), load_kwargs={}
+    load_dense_ckpt_func, new_model, old_model, strict=True, load_args=(), load_kwargs={}, version=1
 ):
     """
     Load a dense model checkpoint and convert it to a MoE model.
@@ -293,16 +372,20 @@ def load_and_upcycle_model_jamba(
         *load_args, **load_kwargs
     )
     
-    print("### rank: {}, old model state_dict: {}\n".format(torch.distributed.get_rank(), old_model[0].state_dict()))
-    print("### rank: {}, new model state_dict: {}\n".format(torch.distributed.get_rank(), new_model[0].state_dict()))
-    state_dict = upcycle_state_dict_v2(new_model, old_model)
+    # print("### rank: {}, old model state_dict: {}\n".format(torch.distributed.get_rank(), old_model[0].state_dict()))
+    # print("### rank: {}, new model state_dict: {}\n".format(torch.distributed.get_rank(), new_model[0].state_dict()))
+    if version == 1:
+        state_dict = upcycle_state_dict_v2(new_model, old_model)
+    else:
+        state_dict = upcycle_state_dict_v3(new_model, old_model)
     if len(new_model) == 1:
-        print("### load_and_upcycle_model_jamba new model len: 1\n")
+        # print("### load_and_upcycle_model_jamba new model len: 1\n")
         new_model[0].load_state_dict(state_dict['model'], strict=strict)
     else:
-        print("### load_and_upcycle_model_jamba new model len: {}\n".format(len(new_model)))
+        # print("### load_and_upcycle_model_jamba new model len: {}\n".format(len(new_model)))
         for i in range(len(new_model)):
             mpu.set_virtual_pipeline_model_parallel_rank(i)
             new_model[i].load_state_dict(state_dict['model%d' % i], strict=strict)
+    # print("### rank: {}, new model state_dict after loading: {}\n".format(torch.distributed.get_rank(), new_model[0].state_dict()))
 
     return iteration, num_floating_point_operations_so_far
