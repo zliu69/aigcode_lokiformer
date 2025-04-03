@@ -112,7 +112,7 @@ def get_jamba_stack_spec(config: TransformerConfig, use_transformer_engine: bool
         mamba_layer_spec = ModuleSpec(
             module=MambaMOELayer,
             submodules=MambaMOELayerSubmodules(
-                norm=IdentityOp,
+                norm=TENorm,
                 mixer=ModuleSpec(
                     module=MambaMixer,
                     submodules=MambaMixerSubmodules(

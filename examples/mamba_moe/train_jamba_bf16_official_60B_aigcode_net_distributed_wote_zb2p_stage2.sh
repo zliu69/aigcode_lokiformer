@@ -387,7 +387,7 @@ DATA_ARGS=(
 
 EVAL_AND_LOGGING_ARGS=(
     --log-interval 10
-    --save-interval 1000
+    --save-interval 500
     --eval-interval 500
     --save $CHECKPOINT_DIR 
     --load $CHECKPOINT_DIR 
