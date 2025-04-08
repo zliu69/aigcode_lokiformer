@@ -140,7 +140,7 @@ echo "WORLD_SIZE: $WORLD_SIZE"
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_sq4096_hs4096_bs16384_mbs2_ln16_33b_tp1_ep2_pp4_32n256gpu_v16"
+EXP_NAME="jamba_ofiicial_sq4096_hs4096_bs16384_mbs2_ln16_33b_tp1_ep2_pp4_32n256gpu_v16-1f1b"
 
 GROUP_NAME="jamba_moe_official_stage1"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -161,7 +161,7 @@ mkdir -p ${WANDB_DIR}
 # SEQ_LEN=4096
 SEQ_LEN=4096
 TRAIN_SAMPLES=409600000  # 206b tokens / 4096
-LR_WARMUP_SAMPLES=4096000
+LR_WARMUP_SAMPLES=25600
 LR_DECAY_SAMPLES=405504000
 # TRAIN_SAMPLES=307200000  # 206b tokens / 4096
 # # LR_WARMUP_SAMPLES=4096000
@@ -225,7 +225,6 @@ GPT_MODEL_ARGS=(
     --qk-pos-emb-head-dim 64
     --v-head-dim 128
     --rotary-base 10000
-    --kv-channels 192
 
     # knowledge block
     --use-knowledge-block
@@ -360,15 +359,13 @@ EVAL_AND_LOGGING_ARGS=(
     --load $CHECKPOINT_DIR 
     --eval-iters 32
     ### tensorboard & wandb
-    # --tensorboard-dir $TENSORBOARD_DIR 
+    --tensorboard-dir $TENSORBOARD_DIR 
     --log-timers-to-tensorboard
     --log-throughput
     --log-params-norm
-    # --wandb-project $PROJECT_DIR
-    # --wandb-exp-name $EXP_NAME
-    # --wandb-entity liuzimo22
-    # --wandb-group $GROUP_NAME
-    # --wandb-save-dir $WANDB_DIR
+    --wandb-project $PROJECT_DIR
+    --wandb-exp-name $EXP_NAME
+    --wandb-save-dir $WANDB_DIR
 )
 
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"  

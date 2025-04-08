@@ -24,7 +24,7 @@ def patch(swiglu=True,
 
     # print("start")
     if dpsk_fp8:
-        CustomManger.fp8 = True
+        CustomManger.fp8 = False
         module_te_linear = importlib.import_module('transformer_engine.pytorch')
         module_te_linear.Linear = Linear
         module_te_linear.LayerNormLinear = LayerNormLinear
@@ -81,8 +81,8 @@ def patch(swiglu=True,
             output = self.fp8_unpadding(output, actual_tokens_per_expert)
 
             return output, output_bias
-        module_te_expert = importlib.import_module('megatron.core.transformer.moe.experts')
-        module_te_expert.TEGroupedMLP.forward = forward
+        # module_te_expert = importlib.import_module('megatron.core.transformer.moe.experts')
+        # module_te_expert.TEGroupedMLP.forward = forward
 
     if cross_entropy_loss:
         from .cross_entropy_losss import fast_cross_entropy_loss

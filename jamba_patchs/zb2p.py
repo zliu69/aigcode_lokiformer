@@ -1995,7 +1995,7 @@ def zb2p_v2(
         output_tensors = []
     forward_data_store = []
 
-    CustomManger.store_wgrad_func = True
+    CustomManger.store_wgrad_func = not forward_only
     num_linear = 0
 
     current_microbatch = 0
@@ -2071,11 +2071,11 @@ def zb2p_v2(
         total_num_tokens += num_tokens.item()
 
         if forward_only:
+            CustomManger.wait()
+
+            input_tensor = recv_forward(recv_tensor_shapes, config)
+            CustomManger.wait()
             send_forward(output_tensor, send_tensor_shapes, config)
-
-            if not last_iteration:
-                input_tensor = recv_forward(recv_tensor_shapes, config)
-
         else:
             # output_tensor_grad = send_forward_recv_backward(
             #     output_tensor, send_tensor_shapes, config
@@ -2150,13 +2150,14 @@ def zb2p_v2(
         total_num_tokens += num_tokens.item()
 
         if forward_only:
-            send_forward(output_tensor, send_tensor_shapes, config)
-
+            CustomManger.wait()
             if not last_iteration:
                 input_tensor = recv_forward(recv_tensor_shapes, config)
-
+            CustomManger.wait()
+            send_forward(output_tensor, send_tensor_shapes, config)
+            if last_iteration:
+                CustomManger.wait_send()
         else:
-
 
             output_tensor_grad = recv_backward(send_tensor_shapes, config)
             
