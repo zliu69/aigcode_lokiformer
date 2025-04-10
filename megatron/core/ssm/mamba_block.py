@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Union
 
+import torch
 from torch import Tensor, nn
 from megatron.training import print_rank_0
 
@@ -897,6 +898,7 @@ class MambaMoEStackV3(MegatronModule):
         if self.config.virtual_pipeline_model_parallel_size is not None and self.config.zero_bubble_v_schedule:
             assert self.config.virtual_pipeline_model_parallel_size == 2
             pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
+            vp_rank = parallel_state.get_virtual_pipeline_model_parallel_rank()
             pipeline_rank_total = parallel_state.get_pipeline_model_parallel_world_size() 
             pipeline_stage_total = pipeline_rank_total * 2
             num_layers = self.config.num_layers
@@ -940,25 +942,25 @@ class MambaMoEStackV3(MegatronModule):
             if parallel_state.is_pipeline_first_stage():
                 offset = 0
                 selected_list = layer_type_list[offset : offset + num_layers_local_stage if num_layers_local_stage != 0 else offset + num_layers_per_pipeline_stage]
-            elif not parallel_state.is_pipeline_first_stage():
-                if parallel_state.get_virtual_pipeline_model_parallel_rank() == 0:
+            elif not parallel_state.is_pipeline_last_stage():
+                if vp_rank == 0:
                     if num_layers_first_satge != 0:
                         offset = num_layers_per_pipeline_stage * (pipeline_rank - 1) + num_layers_first_satge
                     else:
                         offset = num_layers_per_pipeline_stage * pipeline_rank
                 else:
                     if num_layers_first_satge != 0:
-                        offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 2) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                        offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
                     else:
-                        offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                        offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
 
                 selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_stage]
                     # offset = self.config.num_layers - (pipeline_rank + 1) * self.num_layers
             else:
                 if num_layers_first_satge != 0:
-                    offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 2) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                    offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
                 else:
-                    offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                    offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 ) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
 
                 selected_list = layer_type_list[offset : offset + num_layers_local_stage if num_layers_local_stage != 0 else offset + num_layers_per_pipeline_stage]
             
@@ -1030,6 +1032,8 @@ class MambaMoEStackV3(MegatronModule):
         #     if num_layers_first_satge != 0:
         #         offset = offset + num_layers_first_satge
         #     selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_rank if num_layers_loal_rank != 0 else offset + num_layers_loal_rank]
+        
+        print("### rank: {}, pp_rank {}, vp_rank: {}, offset: {}, selected_list: {}\n".format(torch.distributed.get_rank(), pipeline_rank, vp_rank, offset, selected_list))
 
         return offset, selected_list
 

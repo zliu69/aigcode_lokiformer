@@ -138,11 +138,11 @@ def fused_pipeline_ops(
     
     group = get_pipeline_model_parallel_group()
     
-    print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, pp group: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), group ))
-    print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_send_prev: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_send_prev ))
-    print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_recv_prev: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_recv_prev ))
-    print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_send_next: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_send_next ))
-    print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_recv_next: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_recv_next ))
+    # print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, pp group: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), group ))
+    # print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_send_prev: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_send_prev ))
+    # print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_recv_prev: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_recv_prev ))
+    # print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_send_next: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_send_next ))
+    # print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, tensor_recv_next: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), tensor_recv_next ))
 
     for t in tensor_send_prev:
         send_prev_op = torch.distributed.P2POp(
@@ -176,10 +176,10 @@ def fused_pipeline_ops(
             group,
         )
         ops.append(recv_next_op)
-    print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, ops: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), ops ))
+    # print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, ops: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), ops ))
     if len(ops) > 0:
         reqs = torch.distributed.batch_isend_irecv(ops)
-        print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, ops batch_isend_irecv complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank() ))
+        # print("### ZeroBubbleVPipeScheduler fused_pipeline_ops start global rank: {}, pp_rank: {}, ops batch_isend_irecv complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank() ))
 
     else:
         reqs = []
@@ -263,7 +263,7 @@ class ZeroBubbleVPipeScheduler:
 
     def flush(self):
         
-        print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, enter flush\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank() ))
+        # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, enter flush\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank() ))
 
         name = '_'.join(
             [f'{v[0].type}.{v[0].chunk}.{v[0].minibatch}' for v in itertools.chain(*[vs for k, vs in self.communication_batch.items()])])
@@ -299,7 +299,7 @@ class ZeroBubbleVPipeScheduler:
             sn_tensors,
             rn_tensors
         )
-        print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, flush req: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), req ))
+        # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, flush req: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), req ))
 
         if get_args().profile:
             torch.cuda.nvtx.range_pop()
@@ -315,8 +315,8 @@ class ZeroBubbleVPipeScheduler:
             for id, x in enumerate(self.communication_batch[direction]):
                 if x[0].type == 'SEND_FORWARD':
                     deallocate_output_tensor(sp_tensors[id] if direction == 'SEND_PREV' else sn_tensors[id],
-                                             False)
-                                            #  self.config.deallocate_pipeline_outputs)
+                                            #  False)
+                                             self.config.deallocate_pipeline_outputs)
         for k, v in self.communication_batch.items():
             v.clear()
 
@@ -332,7 +332,7 @@ class ZeroBubbleVPipeScheduler:
         self.communication_batch[self.direction_map(scheduled_node)].append(
             (scheduled_node, self.tensor_shape))
         
-        print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, scheduled_node: {}, self.direction_map(node): {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, self.direction_map(scheduled_node)))
+        # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, scheduled_node: {}, self.direction_map(node): {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, self.direction_map(scheduled_node)))
 
         def is_consumer(scheduled_node, next_compute):
             if scheduled_node.chunk == next_compute.chunk and scheduled_node.minibatch == next_compute.minibatch:
@@ -341,13 +341,13 @@ class ZeroBubbleVPipeScheduler:
                 if scheduled_node.type == 'RECV_BACKWARD' and next_compute.type == 'B':
                     return True
             return False
-        print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, scheduled_node: {}, flush: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, ((next_compute is not None and is_consumer(scheduled_node, next_compute)) or not next_is_comm or self.forward_only)))
+        # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, scheduled_node: {}, flush: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, ((next_compute is not None and is_consumer(scheduled_node, next_compute)) or not next_is_comm or self.forward_only)))
         if (next_compute is not None and is_consumer(scheduled_node, next_compute)) or not next_is_comm or self.forward_only:
             self.flush()
 
     def schedule_f(self, scheduled_node):
                 
-        print("### ZeroBubbleVPipeScheduler schedule_f start global_rank: {}, pp_rank: {}, scheduled_node: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node))
+        # print("### ZeroBubbleVPipeScheduler schedule_f start global_rank: {}, pp_rank: {}, scheduled_node: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node))
 
         if parallel_state.is_pipeline_first_stage():
             input_tensor = None
@@ -360,7 +360,7 @@ class ZeroBubbleVPipeScheduler:
                 h.wait()
             input_tensor = input_tensor[0]
                 
-        print("### ZeroBubbleVPipeScheduler schedule_f global_rank: {}, pp_rank: {}, scheduled_node: {}, input_tenor: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, input_tensor))
+        # print("### ZeroBubbleVPipeScheduler schedule_f global_rank: {}, pp_rank: {}, scheduled_node: {}, input_tenor: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, input_tensor))
 
         if get_args().profile:
             torch.cuda.nvtx.range_push(
@@ -370,7 +370,7 @@ class ZeroBubbleVPipeScheduler:
             ScheduleTimers.for_chunk(scheduled_node.chunk).f.start()
             mem_before = torch.cuda.memory_allocated()
                 
-        print("### ZeroBubbleVPipeScheduler schedule_f  before forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, self.data_iterator: {}, self.model: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, self.data_iterator[scheduled_node.chunk], self.model[scheduled_node.chunk]))
+        # print("### ZeroBubbleVPipeScheduler schedule_f  before forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, self.data_iterator: {}, self.model: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, self.data_iterator[scheduled_node.chunk], self.model[scheduled_node.chunk]))
 
         output_tensor, _ = forward_step(
             self.forward_step_func,
@@ -386,7 +386,7 @@ class ZeroBubbleVPipeScheduler:
             current_microbatch=self.current_microbatch,
         )
                 
-        print("### ZeroBubbleVPipeScheduler schedule_f  after forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, output_tensor: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, output_tensor))
+        # print("### ZeroBubbleVPipeScheduler schedule_f  after forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, output_tensor: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node, output_tensor))
 
         if self.run_timer:
             ScheduleTimers.for_chunk(scheduled_node.chunk).f.stop()
@@ -400,25 +400,25 @@ class ZeroBubbleVPipeScheduler:
                 detached_output_tensor.requires_grad_()
                 self.local_send_forward_buffer.append(detached_output_tensor)
                 deallocate_output_tensor(output_tensor,
-                                         False)
-                                        #  self.config.deallocate_pipeline_outputs)
+                                        #  False)
+                                         self.config.deallocate_pipeline_outputs)
             else:
                 self.send_forward_buffer[scheduled_node.chunk].append(output_tensor)
                     
                     
-            print("### ZeroBubbleVPipeScheduler schedule_f  after forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, not parallel_state.is_pipeline_last_stage() complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node))
+            # print("### ZeroBubbleVPipeScheduler schedule_f  after forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, not parallel_state.is_pipeline_last_stage() complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node))
 
         else:
             if parallel_state.is_pipeline_last_stage():
                 deallocate_output_tensor(output_tensor, 
-                                         False)
-                                        #  self.config.deallocate_pipeline_outputs)
+                                        #  False)
+                                         self.config.deallocate_pipeline_outputs)
         if not self.forward_only:
             self.input_tensors[scheduled_node.chunk].append(input_tensor)
             self.output_tensors[scheduled_node.chunk].append(output_tensor)
 
                     
-        print("### ZeroBubbleVPipeScheduler schedule_f  after forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, finish\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node))
+        # print("### ZeroBubbleVPipeScheduler schedule_f  after forward step global_rank: {}, pp_rank: {}, scheduled_node: {}, finish\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node))
 
 
     def schedule_b(self, scheduled_node):
@@ -577,18 +577,18 @@ class ZeroBubbleVPipeScheduler:
             torch.cuda.nvtx.range_push(f'iter_{torch.distributed.get_rank()}_{ScheduleTimers.iter_counter}')
 
                     
-        print("### ZeroBubbleVPipeScheduler start run global_rank: {}, self.schedules len: {}, self.schedules: {}\n".format(torch.distributed.get_rank(), len(self.schedules), self.schedules))
+        # print("### ZeroBubbleVPipeScheduler start run global_rank: {}, self.schedules len: {}, self.schedules: {}\n".format(torch.distributed.get_rank(), len(self.schedules), self.schedules))
 
         it = self.it
         while it < len(self.schedules):
             scheduled_node = self.schedules[it]
             parallel_state.set_virtual_pipeline_model_parallel_rank(scheduled_node.chunk)
             
-            print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, node: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it, scheduled_node))
+            # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, node: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it, scheduled_node))
 
             if "POST_VALIDATION" in scheduled_node.type:
                             
-                print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, {} complete \n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it, scheduled_node.type))
+                # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, {} complete \n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it, scheduled_node.type))
 
                 pass
             elif scheduled_node.type in AUTO_SCHEDULE_COMMUNICATION_TYPES:
@@ -598,28 +598,27 @@ class ZeroBubbleVPipeScheduler:
                 self.add_communication(scheduled_node, next_is_comm, next_compute)
                             
                             
-                print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, add_communication complete: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it, scheduled_node.type))
+                # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, add_communication complete: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it, scheduled_node.type))
 
             elif scheduled_node.type == 'F':
                 self.schedule_f(scheduled_node)
                 self.current_microbatch = self.current_microbatch + 1
-                print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, F complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it))
+                # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, F complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it))
 
             elif scheduled_node.type == 'B':
                 self.schedule_b(scheduled_node)
-                print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, B complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it))
+                # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, B complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it))
 
             elif scheduled_node.type == 'W':
                 non_w_pending = any([node.type != 'W' for node in self.schedules[it + 1:]])
                 self.schedule_w(scheduled_node, non_w_pending)
-                print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, W complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it))
+                # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, W complete\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, it))
 
             else:
                 raise ValueError(f"Unknown node type {scheduled_node.type}")
             it += 1
         self.it = it
         
-        print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, vp_stage: {}, it: {}, send handles: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), scheduled_node.chunk, self.send_handles))
 
         for h in self.send_handles:
             for hh in h:
@@ -640,6 +639,10 @@ class ZeroBubbleVPipeScheduler:
 
             if get_args().zero_bubble_pipeline_timers_end_iter == ScheduleTimers.iter_counter:
                 ScheduleTimers.concluded = True
+
+        
+        # print("### ZeroBubbleVPipeScheduler global_rank: {}, pp_rank: {}, forward_data_store: {}, send handles: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), self.forward_data_store, self.send_handles))
+
 
         return self.forward_data_store
 
@@ -764,7 +767,7 @@ class ZeroBubbleVPipeScheduler:
     def __call__(self, *args, **kwargs):
         if kwargs['forward_only']:
             self.prepare(*args, **kwargs)
-            assert self.do_post_validation
+            # assert self.do_post_validation
             self.do_post_validation = True
             self.is_first_run = True
             return self.run()

@@ -18,6 +18,7 @@ from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.transformer.transformer_layer import BaseTransformerLayer, TransformerLayer
 from megatron.core.transformer.utils import sharded_state_dict_default
 from megatron.core.utils import is_te_min_version, make_viewless_tensor
+from .transformer_layer_v2 import get_transformer_layer_offset_v2
 
 try:
     from megatron.core.extensions.transformer_engine import (
@@ -273,12 +274,16 @@ class TransformerBlock(MegatronModule):
         #     self.norm_factor *= coeff
         def build_layer(layer_spec, layer_number):
             return build_module(layer_spec, config=self.config, layer_number=layer_number)
-
+        offset = get_transformer_layer_offset_v2(self.config)
+        layer_number_list = [i for i in range(offset, offset + get_num_layers_to_build(self.config))]
+        print("### rank: {}, pp_rank {}, vp_rank: {}, offset: {}\n".format(torch.distributed.get_rank(), parallel_state.get_pipeline_model_parallel_rank(), parallel_state.get_virtual_pipeline_model_parallel_rank(), layer_number_list))
         # offset is implicit in TransformerLayer
         self.layers = torch.nn.ModuleList(
             [
+                # build_layer(layer_spec, i + 1)
+                # for i, layer_spec in enumerate(self.submodules.layer_specs)
                 build_layer(layer_spec, i + 1)
-                for i, layer_spec in enumerate(self.submodules.layer_specs)
+                for i, layer_spec in zip(layer_number_list, self.submodules.layer_specs)
             ]
         )
 

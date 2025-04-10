@@ -36,7 +36,8 @@ from .mappings import (
 )
 from .random import get_cuda_rng_tracker, get_expert_parallel_rng_tracker_name
 from .utils import VocabUtility, divide
-from ..weight_grad_store import WeightGradStore
+# from ..weight_grad_store import WeightGradStore
+from megatron.global_vars import get_args
 
 _grad_accum_fusion_available = True
 try:
@@ -506,24 +507,50 @@ class LinearWithGradAccumulationAndAsyncCommunication(torch.autograd.Function):
             # Here we rely on CUDA_DEVICE_MAX_CONNECTIONS=1 to ensure that the
             # reduce scatter is scheduled before the weight gradient computation
 
+
+        def execute_w_pass(_input_, _grad_output_, _weight_main_grad_, wgrad_gemm_accum_func=None):
+            # if ctx.reshard_for_sequence_parallel:
+            #     _grad_output_ = _gather_along_first_dim(_grad_output_)
+            # _total_input_ = post_process(pre_process(_input_))
+            wgrad_gemm_accum_func(_input_, _grad_output_, _weight_main_grad_)
+
+
         if ctx.gradient_accumulation_fusion:
-            if wgrad_compute:
+            if get_args().enable_zero_bubble:
+                from megatron.core.weight_grad_store import WeightGradStore
                 if weight.main_grad.dtype == torch.float32:
-                    # fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp32(
-                    #     total_input, grad_output, weight.main_grad
-                    # )
-                    # capture the weight gradient computation of linear layers
                     WeightGradStore.put(
-                        total_input, grad_output, weight, fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp32,
+                        total_input, grad_output, weight, partial(
+                            execute_w_pass,
+                            wgrad_gemm_accum_func=fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp32
+                        )
                     )
                 elif weight.main_grad.dtype in (torch.float16, torch.bfloat16):
-                    # fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp16(
-                    #     total_input, grad_output, weight.main_grad
-                    # )
-                    # capture the weight gradient computation of linear layers
                     WeightGradStore.put(
-                        total_input, grad_output, weight, fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp16,
+                        total_input, grad_output, weight, partial(
+                            execute_w_pass,
+                            wgrad_gemm_accum_func=fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp16
+                        )
                     )
+                else:
+                    raise RuntimeError("Unsupported gradient type for gradient accumulation fusion")
+            elif wgrad_compute:
+                if weight.main_grad.dtype == torch.float32:
+                    fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp32(
+                        total_input, grad_output, weight.main_grad
+                    )
+                    # capture the weight gradient computation of linear layers
+                    # WeightGradStore.put(
+                    #     total_input, grad_output, weight, fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp32,
+                    # )
+                elif weight.main_grad.dtype in (torch.float16, torch.bfloat16):
+                    fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp16(
+                        total_input, grad_output, weight.main_grad
+                    )
+                    # capture the weight gradient computation of linear layers
+                    # WeightGradStore.put(
+                    #     total_input, grad_output, weight, fused_weight_gradient_mlp_cuda.wgrad_gemm_accum_fp16,
+                    # )
                 else:
                     raise RuntimeError("Unsupported gradient type for gradient accumulation fusion")
 

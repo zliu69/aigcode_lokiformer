@@ -30,7 +30,7 @@ from megatron.training.utils import (
 )
 from megatron.training.arguments import core_transformer_config_from_args
 from megatron.training.yaml_arguments import core_transformer_config_from_yaml
-from megatron.core.models.gpt.gpt_layer_specs import (
+from megatron.core.models.gpt.gpt_layer_specs_v2 import (
     get_gpt_decoder_block_spec,
     get_gpt_layer_local_spec,
     get_gpt_layer_with_transformer_engine_spec,
@@ -160,19 +160,26 @@ def model_provider(pre_process=True, post_process=True) -> Union[GPTModel, megat
                 rope_scaling=args.use_rope_scaling
             )
         
-        total_params = 0
-        print_rank_0(f" == model arch: {model}")
-        print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
-        for l in range(model.decoder.num_layers_per_pipeline_rank):
-            layer_params = count_parameters_in_layer(model, f'decoder.layers.{l}.')
-            total_params += layer_params
-            print_rank_0(f" == params layer {l}: {layer_params}")
-        # convert to billion
-        total_params_in_billions = total_params / 1000000000
-        print_rank_0(f" == Total decoder parameters: {total_params_in_billions:.4f}B") # 0.38b
-        print_total_parameters(model)
-        print_total_parameters_all(model)
-        print_total_parameters_another(model)
+    total_params = 0
+    rank = torch.distributed.get_rank()
+    pp_rank = mpu.get_pipeline_model_parallel_rank()
+    chunk = mpu.get_virtual_pipeline_model_parallel_rank()
+    print(" == rank: {}, pp_rank: {}, chunk: {}, model arch: {}\n".format(rank, pp_rank, chunk, model))
+    # print_rank_0(f" == model arch: {model}")
+    print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
+    # for l in range(model.decoder.num_layers_per_pipeline_rank):
+    for l in range(len(model.decoder.layers)):
+        layer_params = count_parameters_in_layer(model, f'decoder.layers.{l}.')
+        total_params += layer_params
+        print(" == rank: {}, pp_rank: {}, chunk: {}, params layer {}: {}\n".format(rank, pp_rank, chunk, l, layer_params))
+    
+        # print_rank_0(f" == params layer {l}: {layer_params}")
+    # convert to billion
+    total_params_in_billions = total_params / 1000000000
+    print_rank_0(f" == Total decoder parameters: {total_params_in_billions:.2f}B") # 0.38b
+    print_total_parameters(model)
+    print_total_parameters_all(model)
+    print_total_parameters_another(model)
 
 
     return model
@@ -256,6 +263,11 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
     torch.distributed.all_reduce(reporting_loss, group=mpu.get_data_parallel_group())
 
     local_num_tokens = loss[1].clone().detach().to(torch.int)
+    # print("### loss func : {}\n".format((
+    #     loss[0] * args.context_parallel_size,
+    #     local_num_tokens,
+    #     {'lm loss': (reporting_loss[0], reporting_loss[1])},
+    # )))
     return (
         loss[0] * args.context_parallel_size,
         local_num_tokens,
@@ -281,9 +293,12 @@ def forward_step(data_iterator, model: GPTModel):
             data_iterator)
     timers('batch-generator').stop()
 
-    with stimer:
-        output_tensor = model(tokens, position_ids, attention_mask,
-                              labels=labels)
+    # print("### before model")
+    # with stimer:
+    # print("### pprank: {}, rank: {}, labels: {}\n".format(mpu.get_pipeline_model_parallel_rank(),torch.distributed.get_rank(),labels))
+    output_tensor = model(tokens, position_ids, attention_mask,
+                            labels=labels)
+    # print("### after model forward output_tensor: {}".format(output_tensor))
 
     return output_tensor, partial(loss_func, loss_mask)
 

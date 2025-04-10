@@ -82,6 +82,17 @@ class MultiLatentAttention(Attention):
             mscale_all_dim=self.config.mscale_all_dim,
         )
 
+        # self.core_attention = build_module(
+        #     submodules.core_attention,
+        #     config=self.config,
+        #     layer_number=self.layer_number,
+        #     attn_mask_type=self.attn_mask_type,
+        #     attention_type=self.attention_type,
+        #     softmax_scale=self.softmax_scale,
+        #     k_channels=self.q_head_dim,
+        #     v_channels=self.config.v_head_dim,
+        #     cp_comm_type=cp_comm_type,
+        # )
         self.core_attention = build_module(
             submodules.core_attention,
             config=self.config,
@@ -89,8 +100,8 @@ class MultiLatentAttention(Attention):
             attn_mask_type=self.attn_mask_type,
             attention_type=self.attention_type,
             softmax_scale=self.softmax_scale,
-            k_channels=self.q_head_dim,
-            v_channels=self.config.v_head_dim,
+            # k_channels=self.q_head_dim,
+            # v_channels=self.config.v_head_dim,
             cp_comm_type=cp_comm_type,
         )
 
@@ -225,16 +236,29 @@ class MLASelfAttention(MultiLatentAttention):
 
         else:
 
+            # self.linear_q_down_proj = build_module(
+            #     submodules.linear_q_down_proj,
+            #     self.config.hidden_size,
+            #     self.config.q_lora_rank,
+            #     parallel_mode="duplicated",
+            #     config=self.config,
+            #     init_method=self.config.init_method,
+            #     bias=False,
+            #     skip_bias_add=False,
+            #     skip_weight_param_allocation=False,
+            # )
             self.linear_q_down_proj = build_module(
                 submodules.linear_q_down_proj,
                 self.config.hidden_size,
                 self.config.q_lora_rank,
-                parallel_mode="duplicated",
+                # parallel_mode="duplicated",
                 config=self.config,
                 init_method=self.config.init_method,
+                gather_output=False,
                 bias=False,
                 skip_bias_add=False,
-                skip_weight_param_allocation=False,
+                is_expert=False,
+                # skip_weight_param_allocation=False,
             )
 
             self.linear_q_up_proj = build_module(
@@ -249,16 +273,28 @@ class MLASelfAttention(MultiLatentAttention):
                 is_expert=False,
             )
 
+        # self.linear_kv_down_proj = build_module(
+        #     submodules.linear_kv_down_proj,
+        #     self.config.hidden_size,
+        #     self.config.kv_lora_rank + self.config.qk_pos_emb_head_dim,
+        #     parallel_mode="duplicated",
+        #     config=self.config,
+        #     init_method=self.config.init_method,
+        #     bias=False,
+        #     skip_bias_add=False,
+        #     skip_weight_param_allocation=False,
+        # )
         self.linear_kv_down_proj = build_module(
             submodules.linear_kv_down_proj,
             self.config.hidden_size,
             self.config.kv_lora_rank + self.config.qk_pos_emb_head_dim,
-            parallel_mode="duplicated",
+            # parallel_mode="duplicated",
             config=self.config,
             init_method=self.config.init_method,
+            gather_output=False,
             bias=False,
             skip_bias_add=False,
-            skip_weight_param_allocation=False,
+            is_expert=False,
         )
 
         self.linear_kv_up_proj = build_module(

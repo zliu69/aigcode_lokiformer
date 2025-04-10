@@ -20,7 +20,7 @@ from megatron.core.rerun_state_machine import initialize_rerun_state_machine, Re
 from megatron.training.arguments import parse_args, validate_args
 from megatron.training.yaml_arguments import validate_yaml
 from megatron.training.checkpointing import load_args_from_checkpoint
-from megatron.training.global_vars import set_global_variables
+from megatron.training.global_vars import set_global_variables, set_wandb_writer, set_tensorboard_writer
 from megatron.global_vars import set_args
 from megatron.core.fusions.fused_bias_dropout import bias_dropout_add_fused_train
 from megatron.core.fusions.fused_bias_gelu import bias_gelu
@@ -146,7 +146,8 @@ def initialize_megatron(
         if args.tp_comm_overlap:
             #TODO: Should this be activated with just decoder-tp-comm-overlap too?
            _initialize_tp_communicators()
-
+        set_tensorboard_writer(args)
+        set_wandb_writer(args)
         # No continuation function
         return None
 

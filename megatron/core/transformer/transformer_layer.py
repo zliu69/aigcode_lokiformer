@@ -166,6 +166,8 @@ def get_transformer_layer_offset(config: TransformerConfig):
                     and not parallel_state.is_pipeline_first_stage()
                 ):
                     offset -= 1
+
+            print("### rank: {}, pp_rank {}, vp_rank: {}, offset: {}\n".format(torch.distributed.get_rank(), pipeline_rank, vp_rank, offset))
     else:
         offset = 0
     return offset

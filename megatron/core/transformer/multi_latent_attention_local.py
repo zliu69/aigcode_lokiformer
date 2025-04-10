@@ -137,7 +137,7 @@ class MultiLatentAttentionV3(Attention):
         # Get the query, key and value tensors based on the type of attention -
         # self or cross attn.
         # query: [96, 1, 16, 128], key:[96, 1, 16, 128], value:[96, 1, 16, 128]
-        query, key, value = self.get_query_key_value_tensors(
+        query, key, value, kv_compressed = self.get_query_key_value_tensors(
             hidden_states,
             key_value_states,
             position_ids,
@@ -183,7 +183,8 @@ class MultiLatentAttentionV3(Attention):
         # =================
         output, bias = self.linear_proj(core_attn_out)
 
-        return output, bias
+        # return output, bias
+        return (output, bias), kv_compressed
 
 
 class MLASelfAttentionV3(MultiLatentAttentionV3):
@@ -395,4 +396,5 @@ class MLASelfAttentionV3(MultiLatentAttentionV3):
         key = key.contiguous()
         value = value.contiguous()
 
-        return query, key, value
+        # return query, key, value
+        return query, key, value, kv_compressed

@@ -82,6 +82,7 @@ from .utils import (
     logical_and_across_model_parallel_group,
     reduce_max_stat_across_model_parallel_group,
     is_last_rank,
+    is_rank0,
     print_rank_0,
     print_rank_last,
     report_memory,
@@ -820,6 +821,9 @@ def train_step(forward_step_func, data_iterator,
             micro_batch_size=args.micro_batch_size,
             decoder_seq_length=args.decoder_seq_length,
             forward_only=False)
+        
+        # print("### pp rank:{}, vp rank: {}, losses_reduced: {}\n".format(mpu.get_pipeline_model_parallel_rank(), mpu.get_virtual_pipeline_model_parallel_rank(), losses_reduced))
+
     should_checkpoint, should_exit, exit_code = rerun_state_machine.should_checkpoint_and_exit()
     if should_exit:
         return {}, True, should_checkpoint, should_exit, exit_code, None, None
@@ -880,8 +884,10 @@ def train_step(forward_step_func, data_iterator,
     # Empty unused memory.
     if args.empty_unused_memory_level >= 2:
         torch.cuda.empty_cache()
-
-    if mpu.is_pipeline_last_stage(ignore_virtual=True):
+    if args.zero_bubble_v_schedule:
+        mpu.set_virtual_pipeline_model_parallel_rank(rank=1)
+    # print("### pp_rank: {}, global_rank: {}, vp_rank: {}, is_pipeline_last_stage(ignore_virtual=False): {}, loss_reduced: {}\n".format(mpu.get_pipeline_model_parallel_rank(), torch.distributed.get_rank(), mpu.get_virtual_pipeline_model_parallel_rank(), mpu.is_pipeline_last_stage(ignore_virtual=False),losses_reduced))
+    if mpu.is_pipeline_last_stage(ignore_virtual=False):
         # Average loss across microbatches.
         loss_reduced = {}
         for key in losses_reduced[0].keys():
@@ -900,6 +906,7 @@ def train_step(forward_step_func, data_iterator,
                     numerator += val
                     denominator += 1
             loss_reduced[key] = numerator / denominator
+        # print("### retun loss_reduced : {}\n".format(loss_reduced))
         return loss_reduced, skipped_iter, should_checkpoint, should_exit, exit_code, grad_norm, num_zeros_in_grad
     return {}, skipped_iter, should_checkpoint, should_exit, exit_code, grad_norm, num_zeros_in_grad
 
@@ -908,6 +915,7 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
                  loss_scale, report_memory_flag, skipped_iter,
                  grad_norm, params_norm, num_zeros_in_grad):
     """Log training information such as losses, timing, ...."""
+    # print("### pp rank:{}, loss dict: {}, total_loss_dict: {}\n".format(mpu.get_pipeline_model_parallel_rank(),loss_dict,total_loss_dict))
     args = get_args()
     timers = get_timers()
     writer = get_tensorboard_writer()
@@ -1123,8 +1131,8 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         assert learning_rate is not None
         # Decoupled_learning_rate should be not None only on first and last pipeline stage.
         log_string += f' learning rate: {learning_rate:.6E} |'
-        if args.decoupled_lr is not None and (mpu.is_pipeline_first_stage(ignore_virtual=True) or
-                                              mpu.is_pipeline_last_stage(ignore_virtual=True)):
+        if args.decoupled_lr is not None and (mpu.is_pipeline_first_stage(ignore_virtual=False) or
+                                              mpu.is_pipeline_last_stage(ignore_virtual=False)):
             assert decoupled_learning_rate is not None
             log_string += f' decoupled learning rate: {decoupled_learning_rate:.6E} |'
         else:
@@ -1153,6 +1161,7 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         total_loss_dict[skipped_iters_key] = 0
         total_loss_dict[nan_iters_key] = 0
         print_rank_last(log_string)
+        print_rank_0(log_string)
         if report_memory_flag:
             # Report memory after optimizer state has been initialized.
             if torch.distributed.get_rank() == 0:
@@ -1728,7 +1737,7 @@ def evaluate(forward_step_func,
     eval_batch_size = args.global_batch_size
     eval_num_microbatches = eval_batch_size // \
         (args.micro_batch_size * args.data_parallel_size)
-    print("### doing evlauating ===============================================\n")
+    print("### doing evaluating ===============================================\n")
     with torch.no_grad():
         iteration = 0
         if verbose:
@@ -1757,8 +1766,9 @@ def evaluate(forward_step_func,
             # Empty unused memory
             if args.empty_unused_memory_level >= 1:
                 torch.cuda.empty_cache()
-
-            if mpu.is_pipeline_last_stage(ignore_virtual=True):
+            if args.zero_bubble_v_schedule:
+                mpu.set_virtual_pipeline_model_parallel_rank(rank=1)
+            if mpu.is_pipeline_last_stage(ignore_virtual=False):
                 # Reduce across processes.
                 for loss_dict in loss_dicts:
                     for key in loss_dict:
@@ -1790,7 +1800,7 @@ def evaluate(forward_step_func,
         collected_non_loss_data = None
         if non_loss_data_func is not None:
             collected_non_loss_data = non_loss_data_func(model)
-        elif process_non_loss_data_func is not None and is_last_rank():
+        elif process_non_loss_data_func is not None and (is_last_rank() or (args.zero_bubble_v_schedule and mpu.is_pipeline_last_stage())):
             collected_non_loss_data = forward_backward_func(
                 forward_step_func=forward_step_func,
                 data_iterator=data_iterator,
@@ -1831,11 +1841,14 @@ def evaluate_and_print_results(prefix, forward_step_func,
         writer = None
 
     wandb_writer = get_wandb_writer()
+    
+    # print("### pp_rank: {}, global_rank: {}, vp_rank: {}, is_pipeline_last_stage(ignore_virtual=False): {}, wandb writer: {}\n".format(mpu.get_pipeline_model_parallel_rank(), torch.distributed.get_rank(), mpu.get_virtual_pipeline_model_parallel_rank(), mpu.is_pipeline_last_stage(ignore_virtual=False),wandb_writer))
 
     total_loss_dict, collected_non_loss_data, timelimit = evaluate(
         forward_step_func, data_iterator, model,
         process_non_loss_data_func, config, verbose, non_loss_data_func)
     # Timelimit hit during evaluation
+    # print("### evaluating result: {}\n".format(total_loss_dict))
     if timelimit:
         return
     string = f' validation loss at {prefix} | '
@@ -1855,18 +1868,24 @@ def evaluate_and_print_results(prefix, forward_step_func,
                                   iteration)
                 writer.add_scalar('{} validation ppl vs samples'.format(key),
                                   ppl, args.consumed_train_samples)
-            if wandb_writer and is_last_rank():
+                
+        if wandb_writer and ((not args.zero_bubble_v_schedule and is_last_rank()) or (args.zero_bubble_v_schedule and is_rank0())):
                 wandb_writer.log({
                     '{} validation'.format(key): total_loss_dict[key].item()},
                     iteration)
 
-    if process_non_loss_data_func is not None and writer and is_last_rank():
+    if process_non_loss_data_func is not None and writer and (is_last_rank() or (args.zero_bubble_v_schedule and is_rank0())):
         process_non_loss_data_func(collected_non_loss_data, iteration, writer)
 
     length = len(string) + 1
-    print_rank_last('-' * length)
-    print_rank_last(string)
-    print_rank_last('-' * length)
+    if (args.zero_bubble_v_schedule and is_rank0()):
+        print_rank_0('-' * length)
+        print_rank_0(string)
+        print_rank_0('-' * length)
+    else:
+        print_rank_last('-' * length)
+        print_rank_last(string)
+        print_rank_last('-' * length)
 
 
 def cyclic_iter(iter):

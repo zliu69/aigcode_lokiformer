@@ -152,20 +152,127 @@ def get_transformer_layer_offset_v2(config: TransformerConfig):
 
             if parallel_state.get_virtual_pipeline_model_parallel_world_size() is not None:
                 vp_rank = parallel_state.get_virtual_pipeline_model_parallel_rank()
-                vp_size = parallel_state.get_virtual_pipeline_model_parallel_world_size()
+                # vp_size = parallel_state.get_virtual_pipeline_model_parallel_world_size()
 
-                num_layers_per_virtual_rank = num_layers_per_pipeline_rank // vp_size
-                total_virtual_chunks = num_layers // vp_size
-                offset = vp_rank * total_virtual_chunks + (
-                    pipeline_rank * num_layers_per_virtual_rank
-                )
+                # num_layers_per_virtual_rank = num_layers_per_pipeline_rank // vp_size # 2
+                # total_virtual_chunks = num_layers // vp_size
+                # offset = vp_rank * total_virtual_chunks + ( # * 16
+                #     pipeline_rank * num_layers_per_virtual_rank # * 2
+                # )
 
-                # Reduce the offset of embedding layer from the total layer number
-                if (
-                    config.account_for_embedding_in_pipeline_split
-                    and not parallel_state.is_pipeline_first_stage()
-                ):
-                    offset -= 1
+                # # Reduce the offset of embedding layer from the total layer number
+                # if (
+                #     config.account_for_embedding_in_pipeline_split
+                #     and not parallel_state.is_pipeline_first_stage()
+                # ):
+                #     offset -= 1
+
+                if config.virtual_pipeline_model_parallel_size is not None and config.zero_bubble_v_schedule:
+                    assert config.virtual_pipeline_model_parallel_size == 2
+                    pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
+                    pipeline_rank_total = parallel_state.get_pipeline_model_parallel_world_size() 
+                    pipeline_stage_total = pipeline_rank_total * 2
+                    num_layers = config.num_layers
+                    num_layers_first_satge = 0
+                    num_layers_last_stage = 0
+                    if config.num_layers_in_first_pipeline_stage:
+                        num_layers = num_layers - config.num_layers_in_first_pipeline_stage
+                        pipeline_stage_total = pipeline_stage_total - 1
+                        # pipeline_rank = pipeline_rank -1
+                        num_layers_first_satge = config.num_layers_in_first_pipeline_stage
+                    if config.num_layers_in_last_pipeline_stage:
+                        num_layers = num_layers - config.num_layers_in_last_pipeline_stage
+                        pipeline_stage_total = pipeline_stage_total - 1
+
+                        num_layers_last_stage = config.num_layers_in_last_pipeline_stage
+
+                    num_layers_local_stage = 0
+                    if parallel_state.is_pipeline_last_stage() and num_layers_last_stage != 0:
+                        num_layers_local_stage = num_layers_last_stage
+                    elif parallel_state.is_pipeline_first_stage() and num_layers_first_satge != 0:
+                        num_layers_local_stage = num_layers_first_satge
+                    # else:
+                    assert num_layers % pipeline_stage_total == 0, "Number of layers excluded first and last stage must be divisible by pipeline stages except first and last stage."
+                    num_layers_per_pipeline_stage = (
+                        num_layers // pipeline_stage_total
+                    )
+
+                
+                    if parallel_state.is_pipeline_first_stage():
+                        offset = 0
+                        # selected_list = layer_type_list[offset : offset + num_layers_local_stage if num_layers_local_stage != 0 else offset + num_layers_per_pipeline_stage]
+                    elif not parallel_state.is_pipeline_first_stage():
+                        if parallel_state.get_virtual_pipeline_model_parallel_rank() == 0:
+                            if num_layers_first_satge != 0:
+                                offset = num_layers_per_pipeline_stage * (pipeline_rank - 1) + num_layers_first_satge
+                            else:
+                                offset = num_layers_per_pipeline_stage * pipeline_rank
+                        else:
+                            if num_layers_first_satge != 0:
+                                offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 2) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                            else:
+                                offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+
+                        # selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_stage]
+                            # offset = self.config.num_layers - (pipeline_rank + 1) * self.num_layers
+                    else:
+                        if num_layers_first_satge != 0:
+                            offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 2) + num_layers_first_satge + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+                        else:
+                            offset = num_layers_per_pipeline_stage * (pipeline_stage_total // 2 - 1) + (pipeline_rank_total - pipeline_rank) * num_layers_per_pipeline_stage
+
+                        # selected_list = layer_type_list[offset : offset + num_layers_local_stage if num_layers_local_stage != 0 else offset + num_layers_per_pipeline_stage]
+                    
+                else:
+                    pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
+                    pipeline_rank_total = parallel_state.get_pipeline_model_parallel_world_size()
+                    num_layers = config.num_layers
+                    num_layers_first_satge = 0
+                    num_layers_last_stage = 0
+                    if config.num_layers_in_first_pipeline_stage:
+                        num_layers = num_layers - config.num_layers_in_first_pipeline_stage
+                        pipeline_rank_total = pipeline_rank_total - 1
+                        # pipeline_rank = pipeline_rank -1
+                        num_layers_first_satge = config.num_layers_in_first_pipeline_stage
+                    if config.num_layers_in_last_pipeline_stage:
+                        num_layers = num_layers - config.num_layers_in_last_pipeline_stage
+                        pipeline_rank_total = pipeline_rank_total - 1
+
+                        num_layers_last_stage = config.num_layers_in_last_pipeline_stage
+
+                    num_layers_loal_rank = 0
+                    if parallel_state.is_pipeline_last_stage() and num_layers_last_stage != 0:
+                        num_layers_loal_rank = num_layers_last_stage
+                    elif parallel_state.is_pipeline_first_stage() and num_layers_first_satge != 0:
+                        num_layers_loal_rank = num_layers_first_satge
+                    # else:
+                    num_layers_per_pipeline_rank = (
+                        num_layers // pipeline_rank_total
+                    )
+                        
+
+                    assert parallel_state.get_virtual_pipeline_model_parallel_world_size() is None, (
+                        "The Mamba hybrid model does not currently support "
+                        "virtual/interleaved pipeline parallelism"
+                    )
+                    if parallel_state.is_pipeline_first_stage():
+                        offset = 0
+                        # selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
+                    elif not parallel_state.is_pipeline_last_stage():
+                        if num_layers_first_satge != 0:
+                            offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+                        else:
+                            offset = num_layers_per_pipeline_rank * pipeline_rank
+                        # selected_list = layer_type_list[offset : offset + num_layers_per_pipeline_rank]
+                    else:
+                        if num_layers_first_satge != 0:
+                            offset = num_layers_per_pipeline_rank * (pipeline_rank - 1) + num_layers_first_satge
+                        else:
+                            offset = num_layers_per_pipeline_rank * pipeline_rank
+                        # selected_list = layer_type_list[offset : offset + num_layers_loal_rank if num_layers_loal_rank != 0 else offset + num_layers_per_pipeline_rank]
+
+                print("### rank: {}, pp_rank {}, vp_rank: {}, offset: {}\n".format(torch.distributed.get_rank(), pipeline_rank, vp_rank, offset))
+
             else:
                 offset = pipeline_rank * num_layers_per_pipeline_rank
 
@@ -175,6 +282,9 @@ def get_transformer_layer_offset_v2(config: TransformerConfig):
                     and not parallel_state.is_pipeline_first_stage()
                 ):
                     offset -= 1
+
+            
+            
     else:
         offset = 0
     return offset

@@ -112,7 +112,7 @@ def get_jamba_stack_spec(config: TransformerConfig, use_transformer_engine: bool
         mamba_layer_spec = ModuleSpec(
             module=MambaMOELayer,
             submodules=MambaMOELayerSubmodules(
-                norm=IdentityOp,
+                norm=TENorm,
                 mixer=ModuleSpec(
                     module=MambaMixer,
                     submodules=MambaMixerSubmodules(
@@ -439,7 +439,7 @@ def get_gpt_layer_with_local_spec(
         return ModuleSpec(
                 module=TransformerLayerV2,
                 submodules=TransformerLayerSubmodulesV2(
-                    input_layernorm=TENorm,
+                    input_layernorm=LNImpl,
                     self_attention=ModuleSpec(
                         module=MLASelfAttentionV3,
                         params={"attn_mask_type": AttnMaskType.causal},

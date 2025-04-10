@@ -90,11 +90,11 @@ case "${MODEL_SCALE}" in
         TENSOR_MODEL_PARALLEL_SIZE=1
         EXPERT_MODEL_PARALLEL_SIZE=4
         PIPELINE_MODEL_PARALLEL_SIZE=8
-        NUM_LAYERS=32
+        NUM_LAYERS=30
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=128
+        GLOBAL_BATCH_SIZE=1024
         ;;
     *)
         echo "Invalid version specified"
@@ -125,8 +125,14 @@ TOKENIZER_PATH="/sharedata/zyf/models/Qwen2.5-1.5B-Instruct"
 export NCCL_IB_SL=1
 export CUDA_DEVICE_MAX_CONNECTIONS=1
 export NCCL_IB_TIMEOUT=19
-export NCCL_IB_QPS_PER_CONNECTION=32
+export NCCL_IB_QPS_PER_CONNECTION=8
 export NCCL_SOCKET_NTHREADS=8
+export NCCL_IB_DISABLE=0
+export NCCL_DEBUG=INFO
+export NCCL_SOCKET_IFNAME=eth0
+export NCCL_IB_HCA=mlx5_0:1,mlx5_1:1,mlx5_2:1,mlx5_3:1,mlx5_6:1,mlx5_7:1,mlx5_8:1
+export NCCL_DEBUG_SUBSYS=INIT,ENV,GRAPH
+export NCCL_IB_GID_INDEX=3
 # export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # export NCCL_BLOCKING_WAIT=1
 
@@ -160,11 +166,11 @@ export MASTER_PORT=6000
 export NODE_RANK=$NODE_RANK
 export NNODES=$NUM_NODES
 export WORLD_SIZE=$WORLD_SIZE
-export TORCH_DISTRIBUTED_DEBUG=DETAIL
+# export TORCH_DISTRIBUTED_DEBUG=DETAIL
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_local_specs_test_66b_wofp8_winf_wirecompute_womoerecompute_wimla_ep4pp8_4n32gpu_gbs512_seq4096_mbs1_zbv_test"
+EXP_NAME="gpt_mixtral_local_specs_60b_wofp8_winf_wirecompute_womoerecompute_wimla_ep4pp8_4n32gpu_gbs256_seq4096_mbs2_zbv_test"
 
 GROUP_NAME="mamba_moe_sample_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -203,7 +209,7 @@ GPT_MODEL_ARGS=(
     --num-attention-heads $NUM_ATTENTION_HEADS
     # --group-query-attention
     # --num-query-groups 8
-    --normalization RMSNorm
+    --normalization LayerNorm
     --position-embedding-type none
     # --no-position-embedding
     --seq-length $SEQ_LEN
@@ -249,12 +255,12 @@ GPT_MODEL_ARGS=(
     --rotary-base 10000
 
     # knowledge block
-    # --use-knowledge-block
-    # --knowledge-block-freq 4
-    # # # --knowledge-block-start-layer-idx 5
-    # --knowledge-block-fields-num 64
-    # --knowledge-block-heads-num 32
-    # --knowledge-block-heads-dim 128
+    --use-knowledge-block
+    --knowledge-block-freq 4
+    # # --knowledge-block-start-layer-idx 5
+    --knowledge-block-fields-num 64
+    --knowledge-block-heads-num 32
+    --knowledge-block-heads-dim 128
     
     --seed 42
     # --no-rope-fusion
@@ -262,8 +268,8 @@ GPT_MODEL_ARGS=(
     --use-mcore-models
     --no-create-attention-mask-in-dataloader
 
-    # --decoder-last-pipeline-num-layers 1
-    # --decoder-first-pipeline-num-layers 1
+    --decoder-last-pipeline-num-layers 1
+    --decoder-first-pipeline-num-layers 1
 
     --enable-zero-bubble
     --zero-bubble-v-schedule
@@ -271,11 +277,11 @@ GPT_MODEL_ARGS=(
 )
 
 MOE_ARGS=(
-    --num-experts 8
+    --num-experts 16
     --moe-router-topk 2
-    # --moe-per-layer-logging
+    # # --moe-per-layer-logging
 
-    # --moe-router-gating-score-type sigmoid
+    # # --moe-router-gating-score-type sigmoid
     --moe-router-score-function sigmoid
     --moe-ffn-hidden-size $FFN_HIDDEN_SIZE
     --moe-shared-expert-intermediate-size $FFN_HIDDEN_SIZE
@@ -285,11 +291,11 @@ MOE_ARGS=(
     --moe-grouped-gemm
     --moe-token-dispatcher-type alltoall
 
-    # --input-conv-freq 4
+    --input-conv-freq 4
     # --input-conv-start-layer-idx 5
-    # --conv-attention-kernel-size 4
+    --conv-attention-kernel-size 4
 
-    # --moe-layer-recompute
+    --moe-layer-recompute
 
     # --moe-shared-expert-intermediate-size 8192
     # --moe-shared-expert-overlap
@@ -299,7 +305,7 @@ MOE_ARGS=(
 )
 
 MAMBA_ARGS=(
-    --hybrid-attention-ratio 0.5
+    --hybrid-attention-ratio 0.25
     --hybrid-mlp-ratio 0.5
 )
 # GPT_MODEL_ARGS=(
@@ -318,7 +324,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 1
+    --micro-batch-size 2
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256
@@ -357,6 +363,8 @@ TRAINING_ARGS=(
 
     # --account-for-embedding-in-pipeline-split
     # --account-for-loss-in-pipeline-split
+    --no-align-param-gather
+    --no-overlap-p2p-communication
 )
 
 MODEL_PARALLEL_ARGS=(
@@ -389,7 +397,7 @@ DATA_ARGS=(
 EVAL_AND_LOGGING_ARGS=(
     --log-interval 10
     --save-interval 100000
-    --eval-interval 1000
+    --eval-interval 250
     --save $CHECKPOINT_DIR 
     --load $CHECKPOINT_DIR 
     --eval-iters 32
@@ -404,6 +412,9 @@ EVAL_AND_LOGGING_ARGS=(
     --wandb-entity liuzimo22
     --wandb-group $GROUP_NAME
     --wandb-save-dir $WANDB_DIR
+    # zb
+    --zero-bubble-pipeline-timers-start-iter 20
+    --zero-bubble-pipeline-timers-end-iter 30
 )
 
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"  
@@ -417,3 +428,11 @@ torchrun ${DISTRIBUTED_ARGS[@]} ../../pretrain_mamba_moe_exp.py \
     ${DATA_ARGS[@]} \
     ${EVAL_AND_LOGGING_ARGS[@]} 2>&1 | tee ${LOG_FILE}
     
+
+# torchrun ${DISTRIBUTED_ARGS[@]} ../../pretrain_gpt.py \
+#     ${GPT_MODEL_ARGS[@]} \
+#     ${MOE_ARGS[@]} \
+#     ${TRAINING_ARGS[@]} \
+#     ${MODEL_PARALLEL_ARGS[@]} \
+#     ${DATA_ARGS[@]} \
+#     ${EVAL_AND_LOGGING_ARGS[@]} 2>&1 | tee ${LOG_FILE}

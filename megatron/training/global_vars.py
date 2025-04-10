@@ -10,6 +10,7 @@ from megatron.core import Timers
 from megatron.core.num_microbatches_calculator import init_num_microbatches_calculator, unset_num_microbatches_calculator
 from megatron.training import dist_signal_handler
 from megatron.training.tokenizer import build_tokenizer
+from megatron.core import parallel_state
 
 _GLOBAL_ARGS = None
 _GLOBAL_TOKENIZER = None
@@ -92,14 +93,65 @@ def set_global_variables(args, build_tokenizer=True):
     )
     if build_tokenizer:
         _ = _build_tokenizer(args)
-    _set_tensorboard_writer(args)
-    _set_wandb_writer(args)
+    # _set_tensorboard_writer(args)
+    # _set_wandb_writer(args)
     _set_one_logger(args)
     _set_adlr_autoresume(args)
     _set_timers(args)
 
     if args.exit_signal_handler:
         _set_signal_handler()
+
+
+
+def set_tensorboard_writer(args):
+    # print("##################### args in _set_tensorboard_writer ##############", args)
+    """Set tensorboard writer."""
+    global _GLOBAL_TENSORBOARD_WRITER
+    _ensure_var_is_not_initialized(_GLOBAL_TENSORBOARD_WRITER,
+                                   'tensorboard writer')
+
+    if hasattr(args, 'tensorboard_dir') and \
+       args.tensorboard_dir and ((args.zero_bubble_v_schedule and (args.rank == 0 )) or (not args.zero_bubble_v_schedule and args.rank == (args.world_size - 1))):
+        try:
+            from torch.utils.tensorboard import SummaryWriter
+            print('> setting tensorboard ...')
+            _GLOBAL_TENSORBOARD_WRITER = SummaryWriter(
+                log_dir=args.tensorboard_dir,
+                max_queue=args.tensorboard_queue_size)
+        except ModuleNotFoundError:
+            print('WARNING: TensorBoard writing requested but is not '
+                  'available (are you using PyTorch 1.1.0 or later?), '
+                  'no TensorBoard logs will be written.', flush=True)
+
+
+def set_wandb_writer(args):
+    # print("##################### args in _set_wandb_writer ##############", args)
+    global _GLOBAL_WANDB_WRITER
+    _ensure_var_is_not_initialized(_GLOBAL_WANDB_WRITER,
+                                   'wandb writer')
+    if getattr(args, 'wandb_project', '') and ((args.zero_bubble_v_schedule and (args.rank == 0 )) or (not args.zero_bubble_v_schedule and args.rank == (args.world_size - 1))):
+        if args.wandb_exp_name == '':
+            raise ValueError("Please specify the wandb experiment name!")
+
+        import wandb
+        if args.wandb_save_dir:
+            save_dir = args.wandb_save_dir
+        else:
+            # Defaults to the save dir.
+            save_dir = os.path.join(args.save, 'wandb')
+        wandb_kwargs = {
+            'dir': save_dir,
+            'name': args.wandb_exp_name,
+            'project': args.wandb_project,
+            'entity': args.wandb_entity,
+            'group': args.wandb_group,
+            'config': vars(args)}
+        os.makedirs(wandb_kwargs['dir'], exist_ok=True)
+        wandb.init(**wandb_kwargs)
+        _GLOBAL_WANDB_WRITER = wandb
+        print("### pprank: {}, rank: {}, wandb: {}\n".format(parallel_state.get_pipeline_model_parallel_rank(), torch.distributed.get_rank(), _GLOBAL_WANDB_WRITER))
+
 
 
 def unset_global_variables():
@@ -176,7 +228,7 @@ def _set_wandb_writer(args):
     global _GLOBAL_WANDB_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_WANDB_WRITER,
                                    'wandb writer')
-    if getattr(args, 'wandb_project', '') and args.rank == (args.world_size - 1):
+    if getattr(args, 'wandb_project', '') and (args.rank == (args.world_size - 1) or (args.zero_bubble_v_schedule and args.rank==0)):
         if args.wandb_exp_name == '':
             raise ValueError("Please specify the wandb experiment name!")
 
@@ -196,6 +248,7 @@ def _set_wandb_writer(args):
         os.makedirs(wandb_kwargs['dir'], exist_ok=True)
         wandb.init(**wandb_kwargs)
         _GLOBAL_WANDB_WRITER = wandb
+        print("### pprank: {}, rank: {}, wandb: {}\n".format(parallel_state.get_pipeline_model_parallel_rank(), torch.distributed.get_rank(), _GLOBAL_WANDB_WRITER))
 
 
 def _set_one_logger(args):

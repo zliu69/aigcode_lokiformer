@@ -16,6 +16,7 @@ from .. import parallel_state
 from ..transformer.moe.moe_utils import get_updated_expert_bias
 from ..transformer.transformer_config import TransformerConfig
 from ..utils import get_attr_wrapped_model, get_model_config
+from megatron.global_vars import get_args
 
 
 def _unshard_if_dtensor(tensor: Union[torch.Tensor, "DTensor"]) -> torch.Tensor:
@@ -135,6 +136,71 @@ def _allreduce_word_embedding_grads(model: List[torch.nn.Module], config: Transf
             grad = _unshard_if_dtensor(orig_grad)
             torch.distributed.all_reduce(grad, group=parallel_state.get_embedding_group())
             setattr(weight, grad_attr, _reshard_if_dtensor(grad, orig_grad))
+
+
+def _allreduce_word_embedding_grads_handles(model: List[torch.nn.Module], config: TransformerConfig, async_op=False):
+    """
+    All-reduce word embedding grads.
+
+    Reduce grads across first and last stages to ensure that word_embeddings parameters stay in
+    sync. This should only run for models that support pipelined model parallelism (BERT and GPT).
+    """
+    handles = []
+    ignore_virtual = not get_args().zero_bubble_v_schedule
+    if parallel_state.is_rank_in_embedding_group(ignore_virtual=ignore_virtual):
+        if parallel_state.is_pipeline_first_stage(ignore_virtual=ignore_virtual):
+            model_module = model[0]
+        elif parallel_state.is_pipeline_last_stage(ignore_virtual=ignore_virtual):
+            model_module = model[-1]
+        else:  # We do not support the interleaved schedule for T5 yet.
+            assert ignore_virtual
+            model_module = model[0]
+
+        # Look for module with 'pre_process' attribute to get around the fact that DDP and
+        # other wrapper classes inherit from non-core MegatronModule that has
+        # 'share_embeddings_and_output_weights' and 'shared_embedding_or_output_weight'
+        # attributes already, causing get_attr_wrapped_model() to not unwrap anything here.
+        # TODO: Clean this up once the wrapper classes inherit from core MegatronModule.
+        model_module = get_attr_wrapped_model(model_module, 'pre_process', return_model_obj=True)
+        if model_module.share_embeddings_and_output_weights:
+            weight = model_module.shared_embedding_or_output_weight()
+            grad_attr = "main_grad" if hasattr(weight, "main_grad") else "grad"
+            orig_grad = getattr(weight, grad_attr)
+            grad = _unshard_if_dtensor(orig_grad)
+            torch.distributed.all_reduce(grad, group=parallel_state.get_embedding_group())
+            setattr(weight, grad_attr, _reshard_if_dtensor(grad, orig_grad))
+    return handles
+
+
+def _allreduce_position_embedding_grads_handles(model: List[torch.nn.Module], config: TransformerConfig, async_op=False):
+    """
+    All-reduce position_embeddings grad across first (encoder) and split (decoder) stages to
+    ensure that position embeddings parameters stay in sync. This should only run for T5 models
+    with pipeline parallelism.
+    """
+    handles = []
+    if (
+        parallel_state.is_rank_in_position_embedding_group()
+        and parallel_state.get_pipeline_model_parallel_world_size() > 1
+        and config.pipeline_model_parallel_split_rank is not None
+    ):
+        model_module = model[0]
+        grad = get_attr_wrapped_model(
+            model_module, 'language_model.embedding.position_embeddings.weight.main_grad'
+        )
+        handle = torch.distributed.all_reduce(grad, group=parallel_state.get_position_embedding_group(), async_op=async_op)
+        handles.append(handle)
+    return handles
+
+
+def _allreduce_embedding_grads_handles(model: List[torch.nn.Module], config: TransformerConfig, async_op=False):
+    """
+    All-reduce both word and position embeddings.
+    """
+    handles = _allreduce_word_embedding_grads_handles(model, config, async_op=async_op)
+    handles += _allreduce_position_embedding_grads_handles(model, config, async_op=async_op)
+    return handles
+
 
 
 def _allreduce_position_embedding_grads(model: List[torch.nn.Module], config: TransformerConfig):

@@ -275,10 +275,11 @@ def forward_step(data_iterator, model: MambaMoEModel):
         tokens, labels, loss_mask, attention_mask, position_ids = get_batch(
             data_iterator)
     timers('batch-generator').stop()
-
-    with stimer:
-        output_tensor = model(tokens, position_ids, attention_mask,
-                              labels=labels)
+    # print("### before model")
+    # with stimer:
+    output_tensor = model(tokens, position_ids, attention_mask,
+                            labels=labels)
+    # print("### after model forward output_tensor: {}".format(output_tensor))
 
     return output_tensor, partial(loss_func, loss_mask)
 
