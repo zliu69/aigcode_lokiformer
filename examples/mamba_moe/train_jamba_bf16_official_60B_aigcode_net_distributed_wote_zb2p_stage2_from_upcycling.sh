@@ -131,11 +131,18 @@ DATA_PATH="
 # TOKENIZER_PATH="/sharedata/sy/model/map_neo_7b"
 TOKENIZER_PATH="/sharedata/zyf/models/Qwen2.5-1.5B-Instruct"
 
-export NCCL_IB_SL=1
 export CUDA_DEVICE_MAX_CONNECTIONS=1
 export NCCL_IB_TIMEOUT=19
-export NCCL_IB_QPS_PER_CONNECTION=32
+export NCCL_IB_QPS_PER_CONNECTION=8
 export NCCL_SOCKET_NTHREADS=8
+export NCCL_IB_SL=1
+export NCCL_IB_DISABLE=0
+# export NCCL_DEBUG=INFO
+export NCCL_SOCKET_IFNAME=eth0
+export NCCL_IB_HCA=mlx5_0:1,mlx5_1:1,mlx5_2:1,mlx5_3:1,mlx5_6:1,mlx5_7:1
+# ,mlx5_8:1
+# export NCCL_DEBUG_SUBSYS=INIT,ENV,GRAPH
+export NCCL_IB_GID_INDEX=3
 # export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # export NCCL_BLOCKING_WAIT=1
 
@@ -172,7 +179,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_sq4096_hs4096_bs16384_mbs2_ln30_60b_tp1_ep4_pp8_32n256gpu_v2_from_upcycling"
+EXP_NAME="jamba_ofiicial_sq4096_hs4096_bs16384_mbs2_ln30_60b_tp1_ep4_pp8_32n256gpu_v2_from_upcycling_v2"
 
 GROUP_NAME="jamba_moe_official_stage2"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -336,9 +343,9 @@ TRAINING_ARGS=(
     --clip-grad 1.0 
     --bf16
     # --fp8-format hybrid
-    --lr 3.0e-4
+    --lr 2.4e-4
     --lr-decay-style cosine 
-    --min-lr 2.1e-4
+    --min-lr 1.8e-4
     --distributed-backend nccl
     # --recompute-activations
 

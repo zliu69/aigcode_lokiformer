@@ -337,9 +337,9 @@ TRAINING_ARGS=(
     --clip-grad 1.0 
     --bf16
     # --fp8-format hybrid
-    --lr 3.0e-4
+    --lr 2.4e-4
     --lr-decay-style cosine 
-    --min-lr 2.1e-4
+    --min-lr 1.8e-4
     --distributed-backend nccl
     # --recompute-activations
 
@@ -393,7 +393,7 @@ DATA_ARGS=(
 EVAL_AND_LOGGING_ARGS=(
     --log-interval 10
     --save-interval 100000
-    --eval-interval 250
+    --eval-interval 50
     --save $CHECKPOINT_SAVE_DIR 
     --load $CHECKPOINT_LOAD_DIR 
     --eval-iters 32

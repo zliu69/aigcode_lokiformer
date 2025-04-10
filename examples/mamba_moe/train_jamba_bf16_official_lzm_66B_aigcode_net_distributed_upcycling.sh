@@ -90,11 +90,11 @@ case "${MODEL_SCALE}" in
         TENSOR_MODEL_PARALLEL_SIZE=1
         EXPERT_MODEL_PARALLEL_SIZE=4
         PIPELINE_MODEL_PARALLEL_SIZE=8
-        NUM_LAYERS=30
+        NUM_LAYERS=32
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=128
+        GLOBAL_BATCH_SIZE=64
         ;;
     *)
         echo "Invalid version specified"
@@ -153,7 +153,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_ofiicial_local_specs_60b_upcycling_test"
+EXP_NAME="jamba_ofiicial_local_specs_66b_upcycling_test_v2"
 
 GROUP_NAME="mamba_moe_sample_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
@@ -257,7 +257,7 @@ GPT_MODEL_ARGS=(
     --use-mcore-models
     --no-create-attention-mask-in-dataloader
 
-    --decoder-last-pipeline-num-layers 2
+    # --decoder-last-pipeline-num-layers 2
     
 )
 
@@ -314,20 +314,20 @@ TRAINING_ARGS=(
     # --global-batch-size 32
     # --global-batch-size 256
     # --rampup-batch-size 16 16 5859375 
-    # --train-iters 
-    --train-samples $TRAIN_SAMPLES
-    --lr-warmup-samples $LR_WARMUP_SAMPLES
-    --lr-decay-samples $LR_DECAY_SAMPLES
-    --weight-decay 0.1 
-    --adam-beta1 0.9 
-    --adam-beta2 0.95 
-    --init-method-std 0.006 
-    --clip-grad 1.0 
+    --train-iters 100
+    # --train-samples $TRAIN_SAMPLES
+    # --lr-warmup-samples $LR_WARMUP_SAMPLES
+    # --lr-decay-samples $LR_DECAY_SAMPLES
+    # --weight-decay 0.1 
+    # --adam-beta1 0.9 
+    # --adam-beta2 0.95 
+    # --init-method-std 0.006 
+    # --clip-grad 1.0 
     --bf16
     # --fp8-format hybrid
-    --lr 3.0e-4
-    --lr-decay-style cosine 
-    --min-lr 2.1e-4
+    # --lr 3.0e-4
+    # --lr-decay-style cosine 
+    # --min-lr 2.1e-4
     --distributed-backend nccl
     # --recompute-activations
 
@@ -375,7 +375,7 @@ DATA_ARGS=(
     --data-cache-path $DATACACHE_DIR
     # --vocab-file $VOCAB_FILE 
     # --merge-file $MERGE_FILE 
-    --split 99,1,0
+    --split 0,1,0
     --dataloader-type cyclic
 )
 

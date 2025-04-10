@@ -22,6 +22,11 @@ from megatron.core.transformer.multi_latent_attention_v2 import (
     # MLASelfAttentionSubmodules,
 )
 
+from megatron.core.transformer.multi_latent_attention_local import (
+    MLASelfAttentionV3,
+    # MLASelfAttentionSubmodules,
+)
+
 
 def get_transformer_layer_offset_v2(config: TransformerConfig):
     """Get the index offset of current pipeline stage, given the level of pipelining."""
@@ -465,13 +470,13 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
         if self.conv1d:
             # if causal_conv1d_fn is None:
             hidden_states = self.conv1d(hidden_states.permute(1, 2, 0))[:, :, :-(self.config.conv_attention_kernel_size - 1)].permute(2, 0, 1).contiguous()
-
+            # print("### conv1d output: {}\n".format(hidden_states))
 
         # Optional Input Layer norm
         input_layernorm_output = self.input_layernorm(hidden_states)
 
         # Self attention.
-        if isinstance(self.self_attention, MLASelfAttentionV2):
+        if isinstance(self.self_attention, MLASelfAttentionV2) or isinstance(self.self_attention, MLASelfAttentionV3):
             if (self.config.knowledge_block_freq is not None 
                 and self.knowledge_attention is not None 
                 # and (
@@ -492,6 +497,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
                     attention_bias=attention_bias,
                     packed_seq_params=packed_seq_params,
                 )
+                # print("### used kv compressed: {}\n".format(kv_compressed))
             else:
                 attention_output_with_bias, _ = self.self_attention(
                     input_layernorm_output,
@@ -563,6 +569,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
                 pre_mlp_layernorm_output = self.knowledge_attn_bda(self.training, self.config.bias_dropout_fusion)(
                     knowledge_output_with_bias, pre_mlp_layernorm_output, self.hidden_dropout
                 )
+            # print("### used kn block output: {}\n".format(pre_mlp_layernorm_output))
 
         # MLP.
         mlp_output_with_bias = self.mlp(pre_mlp_layernorm_output)
