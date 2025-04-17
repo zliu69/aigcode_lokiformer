@@ -24,7 +24,7 @@ def patch(swiglu=True,
 
     # print("start")
     if dpsk_fp8:
-        CustomManger.fp8 = False
+        CustomManger.fp8 = True
         module_te_linear = importlib.import_module('transformer_engine.pytorch')
         module_te_linear.Linear = Linear
         module_te_linear.LayerNormLinear = LayerNormLinear

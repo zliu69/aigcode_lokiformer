@@ -29,7 +29,9 @@ from .transformer_config import MLATransformerConfig
 
 try:
     from flash_attn import flash_attn_with_kvcache
+    FA3 = True
 except:
+    FA3 = False
     flash_attn_with_kvcache = None
 
 
@@ -41,7 +43,10 @@ try:
 except ImportError:
     HAVE_TE = False
     SplitAlongDim = None
-
+try:
+    from flash_attn_interface import flash_attn_func
+except:
+    from flash_attn import flash_attn_func
 
 @dataclass
 class KnoledgeAttentionSubmodules:
@@ -358,9 +363,9 @@ class KnowledgeAttention(MegatronModule, ABC):
             # print("### KnowledgeAttention get_query_key_value_tensors key: {}\n key shape: {},\n".format(key, key.shape))
 
             value = self.value_matrix.unsqueeze(1).expand(-1, bs, -1, -1).view(*new_tensor_shape_kv)
-
-
-        return query, key, value
+        # print('flag haha')
+        # print(query.shape, key.shape, value.shape)
+        return query.contiguous(), key.contiguous(), value.contiguous()
 
     # def flash_decoding(
     #     self,
@@ -428,16 +433,24 @@ class KnowledgeAttention(MegatronModule, ABC):
         # 4. x_new=attout(att)
 
         query, key, value = self.get_query_key_value_tensors(hidden_states)
-
-        core_attn_out = self.core_attention(
-            query,
-            key,
-            value,
-            attention_mask,
-            attn_mask_type=self.attn_mask_type,
-            attention_bias=attention_bias,
-            packed_seq_params=packed_seq_params,
-        )
+        s,b = query.shape[:2]
+        # core_attn_out = self.core_attention(
+        #     query,
+        #     key,
+        #     value,
+        #     attention_mask,
+        #     attn_mask_type=self.attn_mask_type,
+        #     attention_bias=attention_bias,
+        #     packed_seq_params=packed_seq_params,
+        # )
+        core_attn_out = flash_attn_func(query.transpose(0,1),
+                                        key.transpose(0,1),
+                                        value.transpose(0,1),
+                                        )
+        
+        if FA3:
+            core_attn_out = core_attn_out[0]
+        core_attn_out = core_attn_out.view(b,s,-1).transpose(0,1).contiguous()
 
         # =================
         # Output. [sq, b, h]

@@ -1962,7 +1962,8 @@ def zb2p_v2(
 
     num_ranks = parallel_state.get_pipeline_model_parallel_world_size()
     rank = parallel_state.get_pipeline_model_parallel_rank()
-
+    if rank == 0:
+        print(0)
     model_type = get_model_type(model)
     encoder_decoder_xattn = get_model_xattn(model)
 
