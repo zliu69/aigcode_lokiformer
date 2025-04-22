@@ -658,7 +658,9 @@ class TEGroupedMLP(MegatronModule):
             permuted_local_hidden_states, tokens_per_expert = self.fp8_padding(
                 permuted_local_hidden_states, tokens_per_expert
             )
-
+        # print("### TEGroupedMLP permuted_local_hidden_states is cuda: {}\n".format(permuted_local_hidden_states.is_cuda))
+        # if not permuted_local_hidden_states.is_cuda:
+        #     permuted_local_hidden_states = permuted_local_hidden_states.cuda()
         intermediate_parallel, bias_parallel = self.linear_fc1(
             permuted_local_hidden_states, tokens_per_expert
         )
@@ -702,6 +704,11 @@ class TEGroupedMLP(MegatronModule):
             else:
                 intermediate_parallel = self.activation_func(intermediate_parallel)
 
+                
+                
+        # print("### TEGroupedMLP intermediate_parallel is cuda: {}\n".format(intermediate_parallel.is_cuda))
+        # if not intermediate_parallel.is_cuda:
+        #     intermediate_parallel = intermediate_parallel.cuda()
         output, output_bias = self.linear_fc2(intermediate_parallel, tokens_per_expert)
 
         # upad and concat the output

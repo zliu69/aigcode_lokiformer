@@ -77,10 +77,10 @@ def get_moe_module_spec(
     shared_experts = ModuleSpec(module=SharedExpertMLP, params={"gate": False}, submodules=mlp)
 
     # MoE module spec
-    # moe_module_spec = ModuleSpec(
-    #     module=MoELayer, submodules=MoESubmodules(experts=experts, shared_experts=shared_experts)
-    # )
     moe_module_spec = ModuleSpec(
-        module=MoELayerV2, submodules=MoESubmodulesV2(experts=experts, shared_experts=shared_experts)
+        module=MoELayer, submodules=MoESubmodules(experts=experts, shared_experts=shared_experts)
     )
+    # moe_module_spec = ModuleSpec(
+    #     module=MoELayerV2, submodules=MoESubmodulesV2(experts=experts, shared_experts=shared_experts)
+    # )
     return moe_module_spec

@@ -11,7 +11,7 @@ class WeightGradStore:
     @classmethod
     def is_supported(cls):
         """If not supported, fallback to original schedule."""
-        return True
+        return False
 
     @classmethod
     def put(cls, total_input, grad_output, weight, func):

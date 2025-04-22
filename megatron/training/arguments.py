@@ -380,8 +380,8 @@ def validate_args(args, defaults={}):
     else:
         args.virtual_pipeline_model_parallel_size = None
         # Overlap P2P communication is disabled if not using the interleaved schedule.
-        # args.overlap_p2p_comm = False
-        # args.align_param_gather = False
+        args.overlap_p2p_comm = False
+        args.align_param_gather = False
         # Only print warning if PP size > 1.
         if args.rank == 0 and args.pipeline_model_parallel_size > 1:
             print('WARNING: Setting args.overlap_p2p_comm and args.align_param_gather to False '
@@ -1079,6 +1079,10 @@ def _add_network_size_args(parser):
                        help='Number of old pipeline first stage layers num.')
     group.add_argument('--old-decoder-last-pipeline-num-layers', type=int, default=None,
                        help='Number of old pipeline last stage layers num.')
+    group.add_argument('--local2te', action='store_true',
+                       help='Load local specs checkpoint to te specs.')
+    group.add_argument('--eval-and-save-only', action='store_true',
+                       help='Eval and save chkpt only.')
     group.add_argument('--hidden-size', type=int, default=None,
                        help='Tansformer hidden size.')
     group.add_argument('--ffn-hidden-size', type=int, default=None,

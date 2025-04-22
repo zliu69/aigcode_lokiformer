@@ -753,6 +753,7 @@ def setup_model_and_optimizer(model_provider_func,
             "Please check if --jamba-use-upcycling is mistakenly enabled. "
             "Upcycling should only be set for the first run when converting the dense model. "
             "All subsequent runs should remove this flag. ")
+        transformer_impl = args.transformer_impl
         num_layers = args.num_layers
         encoder_num_layers = args.encoder_num_layers
         decoder_num_layers = args.decoder_num_layers
@@ -763,11 +764,14 @@ def setup_model_and_optimizer(model_provider_func,
         args.encoder_num_layers = args.old_encoder_num_layers
         args.decoder_num_layers = args.old_decoder_num_layers
         args.num_layers = args.old_num_layers
+        if args.local2te:
+            args.transformer_impl = "local"
         # expert_model_parallel_size = args.expert_model_parallel_size
         # args.expert_model_parallel_size = 1
         old_jamba_model_for_upcycling = get_model(model_provider_func, model_type)
         # args.num_experts = num_experts
         # args.expert_model_parallel_size = expert_model_parallel_size
+        args.transformer_impl = transformer_impl
         args.num_layers = num_layers
         args.encoder_num_layers = encoder_num_layers
         args.decoder_num_layers = decoder_num_layers
@@ -803,6 +807,8 @@ def setup_model_and_optimizer(model_provider_func,
             'load_checkpoint_finish_time': one_logger_utils.get_timestamp_in_ms(),
             'load_checkpoint_time': timers('load-checkpoint').active_time()
         })
+        if args.eval_and_save_only:
+            save_checkpoint(args.iteration, model, None, None, 0)
     else:
         args.iteration = 0
         args.num_floating_point_operations_so_far = 0

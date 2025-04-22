@@ -503,7 +503,7 @@ class TransformerBlock(MegatronModule):
         else:
             rng_context = nullcontext()
 
-        if self.config.fp8:
+        if self.config.fp8 and self.training:
             import transformer_engine  # To keep out TE dependency when not training in fp8
 
             if self.config.fp8 == "e4m3":

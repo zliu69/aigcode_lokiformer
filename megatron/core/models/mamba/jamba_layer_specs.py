@@ -116,7 +116,7 @@ def get_jamba_stack_spec(config: TransformerConfig, use_transformer_engine: bool
                 mixer=ModuleSpec(
                     module=MambaMixer,
                     submodules=MambaMixerSubmodules(
-                        in_proj=TELayerNormColumnParallelLinear if use_transformer_engine else ColumnParallelLinear,
+                        in_proj=TEColumnParallelLinear if use_transformer_engine else ColumnParallelLinear,
                         out_proj=TERowParallelLinear if use_transformer_engine else RowParallelLinear,
                         # in_proj=TEColumnParallelLinear if use_transformer_engine else ColumnParallelLinear,
                         # out_proj=TERowParallelLinear if use_transformer_engine else RowParallelLinear,
@@ -241,7 +241,8 @@ def get_mlp_module_spec(
         return ModuleSpec(
             module=MLP,
             submodules=MLPSubmodules(
-                linear_fc1=TELayerNormColumnParallelLinear if use_te else ColumnParallelLinear,
+                # linear_fc1=TELayerNormColumnParallelLinear if use_te else ColumnParallelLinear,
+                linear_fc1=TEColumnParallelLinear if use_te else ColumnParallelLinear,
                 linear_fc2=TERowParallelLinear if use_te else RowParallelLinear,
             ),
         )

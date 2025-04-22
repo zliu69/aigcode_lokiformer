@@ -167,7 +167,8 @@ def _covert_to_new_state_dict(state_dict, new_model):
         if "decoder.layers" in key:
             match = layer_num_pattern.search(key)
             original_layer_num = int(match.group(1))
-            new_layer_num = original_layer_num + 4
+            new_layer_num = original_layer_num 
+            # + 4
             new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
             
         else:
@@ -220,7 +221,7 @@ def _covert_to_new_state_dict_v2(state_dict, new_model):
             # new_state_dict[key] = state_dict[key]
             new_state_dict[new_key] = state_dict[key]
         else:
-            # print("### rank: {}, key: {}, not in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+            print("### rank: {}, key: {}, not in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
             param = new_state_dict.pop(key)
             param = None
 
