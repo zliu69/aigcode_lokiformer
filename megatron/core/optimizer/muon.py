@@ -5,6 +5,9 @@ import torch
 import math
 import torch.distributed as dist
 
+import triton
+import triton.language as tl
+
 
 # copy from https://github.com/KellerJordan/Muon/tree/master
 # @torch.compile
@@ -272,10 +275,17 @@ class Muon(torch.optim.Optimizer):
                 adjusted_lr = adjust_lr_wd_for_muon(lr, matched_adamw_rms, ns_input.shape)
                 p.data.add_(update, alpha=-adjusted_lr)
 
-        # use adam for other params
+
+
+        if not getattr(self, "finish_adamw_init", False):
+            self.init_adamw()
+
         for group in self.param_groups:
 
             if group.get('use_muon', False):
+                continue
+
+            if len(group['params']) == 0:
                 continue
 
             # init step
@@ -289,27 +299,271 @@ class Muon(torch.optim.Optimizer):
             lr = group['lr']
             weight_decay = group['weight_decay']
             beta1, beta2 = group['adamw_betas']
+            beta1t = beta1 ** step
+            beta2t = beta2 ** step
             eps = group['adamw_eps']
+            master_param_ptrs = None
+            param_ptrs = group['param_ptrs']
+            exp_avg_ptrs = group['exp_avg_ptrs']
+            exp_avg_sq_ptrs = group['exp_avg_sq_ptrs']
+            param_numels = group['param_numel']
+            
 
+            grad_ptrs = torch.tensor([p.grad.data_ptr() for p in group['params']], dtype=torch.int64).to(param_ptrs.device)
+            assert len(grad_ptrs) == len(param_ptrs), f"len(grad_ptrs)={len(grad_ptrs)}, len(param_ptrs)={len(param_ptrs)}"
+
+            triton_adam_group(master_param_ptrs,
+                param_ptrs, 
+                grad_ptrs, 
+                exp_avg_ptrs, 
+                exp_avg_sq_ptrs, 
+                param_numels, 
+                lr=lr, 
+                beta1=beta1, 
+                beta2=beta2, 
+                weight_decay=weight_decay, 
+                eps=eps, 
+                beta1t=beta1t,
+                beta2t=beta2t,
+                master_weight=False,
+                bf16_p=False,
+                bf16_mv=False,
+                bf16_g=False,
+                )
+
+        # for group in self.param_groups:
+
+        #     if group.get('use_muon', False):
+        #         continue
+
+        #     # init step
+        #     if 'step' in group:
+        #         group['step'] += 1
+        #     else:
+        #         group['step'] = 1
+
+        #     step = group['step']
+        #     params = group["params"]
+        #     lr = group['lr']
+        #     weight_decay = group['weight_decay']
+        #     beta1, beta2 = group['adamw_betas']
+        #     eps = group['adamw_eps']
+
+        #     for p in params:
+
+        #         g = p.grad
+        #         assert g is not None
+        #         state = self.state[p]
+
+        #         if len(state) == 0:
+        #             state['adamw_exp_avg'] = torch.zeros_like(g)
+        #             state['adamw_exp_avg_sq'] = torch.zeros_like(g)
+
+        #         buf1 = state['adamw_exp_avg']
+        #         buf2 = state['adamw_exp_avg_sq']
+        #         buf1.lerp_(g, 1-beta1)
+        #         buf2.lerp_(g.square(), 1-beta2)
+
+        #         g = buf1 / (eps + buf2.sqrt())
+
+        #         bias_correction1 = 1 - beta1**step
+        #         bias_correction2 = 1 - beta2**step
+        #         scale = bias_correction1 / bias_correction2**0.5
+        #         p.data.mul_(1 - lr * weight_decay)
+        #         p.data.add_(g, alpha=-lr/scale)
+
+
+
+    def init_adamw(self):
+
+        for group in self.param_groups:
+
+            if group.get('use_muon', False):
+                continue
+
+
+            # init step
+            if 'step' in group:
+                group['step'] += 1
+            else:
+                group['step'] = 1
+
+            params = group["params"]
+
+            exp_avg_ptrs = []
+            exp_avg_sq_ptrs = []
+            param_ptrs = []
+            numels = []
             for p in params:
-
-                g = p.grad
-                assert g is not None
+                assert p.dtype == torch.float32
                 state = self.state[p]
 
                 if len(state) == 0:
-                    state['adamw_exp_avg'] = torch.zeros_like(g)
-                    state['adamw_exp_avg_sq'] = torch.zeros_like(g)
+                    state['adamw_exp_avg'] = torch.zeros_like(p)
+                    state['adamw_exp_avg_sq'] = torch.zeros_like(p)
+                exp_avg_ptrs.append(state['adamw_exp_avg'].data_ptr())
+                exp_avg_sq_ptrs.append(state['adamw_exp_avg_sq'].data_ptr())
+                param_ptrs.append(p.data_ptr())
+                numels.append(p.numel())
+            if exp_avg_ptrs:
+                group['exp_avg_ptrs'] = torch.tensor(exp_avg_ptrs, dtype=torch.int64, device=p.device)
+                group['exp_avg_sq_ptrs'] = torch.tensor(exp_avg_sq_ptrs, dtype=torch.int64, device=p.device)
+                group['param_ptrs'] = torch.tensor(param_ptrs, dtype=torch.int64, device=p.device)
+                group['param_numel'] = torch.tensor(numels, dtype=torch.int64, device=p.device)
+        
+        self.finish_adamw_init = True
+        print(f"finish_adamw_init")
+                
+   
+@triton.jit
+def _group_tensor_apply_adam(
+                            P,
+                            G,
+                            M,
+                            V,
+                            NUMELS,
+                            lr, beta1, beta2, weight_decay, eps,
+                            beta1t, beta2t, bf16_p:tl.constexpr, bf16_mv:tl.constexpr, bf16_g:tl.constexpr,
+                            N, BLOCK_SIZE:tl.constexpr,
+                            NUM_SM:tl.constexpr=132):
+    tile_idx = tl.program_id(0)
 
-                buf1 = state['adamw_exp_avg']
-                buf2 = state['adamw_exp_avg_sq']
-                buf1.lerp_(g, 1-beta1)
-                buf2.lerp_(g.square(), 1-beta2)
+    p_dtype = tl.bfloat16 if bf16_p else tl.float32
+    g_dtype = tl.bfloat16 if bf16_g else tl.float32   
+    mv_dtype = tl.bfloat16 if bf16_mv else tl.float32
+    last_problem_end = 0
+    last_problem_end = tl.cast(last_problem_end, tl.int64)
+    for n in range(N):
+        numels = tl.load(NUMELS+n)
+        num_tiles = tl.cdiv(numels, BLOCK_SIZE)
+        if (tile_idx >= last_problem_end and tile_idx < last_problem_end + num_tiles):  
+            p_ptr = tl.load(P+n).to(tl.pointer_type(p_dtype))
+            g_ptr = tl.load(G+n).to(tl.pointer_type(g_dtype))
+            m_ptr = tl.load(M+n).to(tl.pointer_type(mv_dtype))
+            v_ptr = tl.load(V+n).to(tl.pointer_type(mv_dtype))
+            cols = tl.arange(0,BLOCK_SIZE)
+            while (tile_idx >= last_problem_end and tile_idx < last_problem_end + num_tiles):
 
-                g = buf1 / (eps + buf2.sqrt())
+                offset = (tile_idx - last_problem_end)*BLOCK_SIZE + cols
+                mask = offset < numels
 
-                bias_correction1 = 1 - beta1**step
-                bias_correction2 = 1 - beta2**step
-                scale = bias_correction1 / bias_correction2**0.5
-                p.data.mul_(1 - lr * weight_decay)
-                p.data.add_(g, alpha=-lr/scale)
+                p = tl.load(p_ptr+offset, mask=mask).to(tl.float32)
+                g = tl.load(g_ptr+offset, mask=mask).to(tl.float32)
+                m = tl.load(m_ptr+offset, mask=mask).to(tl.float32)
+                v = tl.load(v_ptr+offset, mask=mask).to(tl.float32)
+
+                p *= (1-lr*weight_decay)
+                m = m*beta1 + (1-beta1)*g
+                v = v*beta2 + (1-beta2)*g*g
+                tl.store(m_ptr+offset, m, mask=mask)
+                tl.store(v_ptr+offset, v, mask=mask)
+
+                m = m / (1 - beta1t)
+                v = v / (1 - beta2t)
+
+                p = p - lr * m / (tl.sqrt(v) + eps)
+                tl.store(p_ptr+offset, p, mask=mask)
+
+                tile_idx += NUM_SM
+
+        last_problem_end = last_problem_end + num_tiles
+
+@triton.jit
+def _group_tensor_apply_adam_with_master_p(MASTER_P,
+                            P,
+                            G,
+                            M,
+                            V,
+                            NUMELS,
+                            lr, beta1, beta2, weight_decay, eps,
+                            beta1t, beta2t, bf16_p:tl.constexpr, bf16_mv:tl.constexpr, bf16_g:tl.constexpr,
+                            N, BLOCK_SIZE:tl.constexpr,
+                            NUM_SM:tl.constexpr=132):
+    tile_idx = tl.program_id(0)
+    p_dtype = tl.bfloat16 if bf16_p else tl.float32
+    g_dtype = tl.bfloat16 if bf16_g else tl.float32   
+    mv_dtype = tl.bfloat16 if bf16_mv else tl.float32
+
+    last_problem_end = 0
+    last_problem_end = tl.cast(last_problem_end, tl.int64)
+    for n in range(N):
+        numels = tl.load(NUMELS+n)
+        num_tiles = tl.cdiv(numels, BLOCK_SIZE)
+        if (tile_idx >= last_problem_end and tile_idx < last_problem_end + num_tiles):            
+            p_ptr = tl.load(P+n).to(tl.pointer_type(p_dtype))
+            master_p_ptr = tl.load(MASTER_P+n).to(tl.pointer_type(tl.float32))
+            g_ptr = tl.load(G+n).to(tl.pointer_type(g_dtype))
+            m_ptr = tl.load(M+n).to(tl.pointer_type(mv_dtype))
+            v_ptr = tl.load(V+n).to(tl.pointer_type(mv_dtype))
+            cols = tl.arange(0,BLOCK_SIZE)
+            while (tile_idx >= last_problem_end and tile_idx < last_problem_end + num_tiles):
+
+                offset = (tile_idx - last_problem_end)*BLOCK_SIZE + cols
+                mask = offset < numels
+
+                p = tl.load(master_p_ptr+offset, mask=mask).to(tl.float32)
+                g = tl.load(g_ptr+offset, mask=mask).to(tl.float32)
+                m = tl.load(m_ptr+offset, mask=mask).to(tl.float32)
+                v = tl.load(v_ptr+offset, mask=mask).to(tl.float32)
+
+                p *= (1-lr*weight_decay)
+                m = m*beta1 + (1-beta1)*g
+                v = v*beta2 + (1-beta2)*g*g
+                tl.store(m_ptr+offset, m, mask=mask)
+                tl.store(v_ptr+offset, v, mask=mask)
+
+                m = m / (1 - beta1t)
+                v = v / (1 - beta2t)
+
+                p = p - lr * m / (tl.sqrt(v) + eps)
+                tl.store(p_ptr+offset, p, mask=mask)
+                tl.store(master_p_ptr+offset, p, mask=mask)
+
+                tile_idx += NUM_SM
+
+        last_problem_end = last_problem_end + num_tiles
+
+@torch.no_grad
+def triton_adam_group(master_params,
+                params, 
+                grads, 
+                exp_avgs, 
+                exp_avg_sqs, 
+                numels, 
+                lr, 
+                beta1, 
+                beta2, 
+                weight_decay, 
+                eps, 
+                beta1t,
+                beta2t,
+                master_weight,
+                bf16_p,
+                bf16_mv,
+                bf16_g,
+                ):
+    NUM_SMS = torch.cuda.get_device_properties('cuda').multi_processor_count
+    
+    N = len(params)
+    BLOCK_SIZE = 1024
+    grid = lambda meta: (meta['NUM_SM'], )
+    if not master_weight:
+        with torch.cuda.device(params.device):
+            _group_tensor_apply_adam[grid](params,
+                                        grads,
+                                        exp_avgs,
+                                        exp_avg_sqs,
+                                        numels,
+                                        lr, beta1, beta2, weight_decay, eps,
+                                        beta1t, beta2t, bf16_p, bf16_mv, bf16_g,
+                                        N, BLOCK_SIZE, NUM_SMS, num_warps=4, num_stages=1)
+    else:
+        with torch.cuda.device(params.device):
+            _group_tensor_apply_adam_with_master_p[grid](master_params, params,
+                                        grads,
+                                        exp_avgs,
+                                        exp_avg_sqs,
+                                        numels,
+                                        lr, beta1, beta2, weight_decay, eps,
+                                        beta1t, beta2t, bf16_p, bf16_mv, bf16_g,
+                                        N, BLOCK_SIZE, NUM_SMS, num_warps=4, num_stages=1)
