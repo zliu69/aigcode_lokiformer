@@ -182,7 +182,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_fp8_test_mbs4_e4m3_local2tev21"
+EXP_NAME="jamba_60B_fp8_e4m3_local2te_official_stage2_ckpt22000"
 GROUP_NAME="jamba_fp8_stage2"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}

@@ -1,37 +1,37 @@
 #!/bin/bash
-MAX_RETRIES=100  # 最大重试次数
-RETRY_INTERVAL=10  # 每次重试的间隔时间（秒）
+# MAX_RETRIES=100  # 最大重试次数
+# RETRY_INTERVAL=10  # 每次重试的间隔时间（秒）
 
-# 循环执行 nslookup，直到成功解析地址
-retry_count=0
-while true; do
-    # 执行 nslookup 命令
-    nslookup_output=$(nslookup "$MASTER_ADDR" 2>&1)
-    nslookup_status=$?
+# # 循环执行 nslookup，直到成功解析地址
+# retry_count=0
+# while true; do
+#     # 执行 nslookup 命令
+#     nslookup_output=$(nslookup "$MASTER_ADDR" 2>&1)
+#     nslookup_status=$?
 
-    # 检查 nslookup 是否成功
-    if [ $nslookup_status -eq 0 ]; then
-        echo "Successfully resolved $MASTER_ADDR"
-        break  # 成功解析后退出循环
-    else
-        echo "Failed to resolve $MASTER_ADDR (Attempt $retry_count/$MAX_RETRIES):"
-        echo "$nslookup_output"
-        retry_count=$((retry_count + 1))
+#     # 检查 nslookup 是否成功
+#     if [ $nslookup_status -eq 0 ]; then
+#         echo "Successfully resolved $MASTER_ADDR"
+#         break  # 成功解析后退出循环
+#     else
+#         echo "Failed to resolve $MASTER_ADDR (Attempt $retry_count/$MAX_RETRIES):"
+#         echo "$nslookup_output"
+#         retry_count=$((retry_count + 1))
 
-        # 如果达到最大重试次数，退出脚本
-        if [ $retry_count -ge $MAX_RETRIES ]; then
-            echo "Failed to resolve $MASTER_ADDR after $MAX_RETRIES attempts. Exiting."
-            exit 1
-        fi
+#         # 如果达到最大重试次数，退出脚本
+#         if [ $retry_count -ge $MAX_RETRIES ]; then
+#             echo "Failed to resolve $MASTER_ADDR after $MAX_RETRIES attempts. Exiting."
+#             exit 1
+#         fi
 
-        # 等待一段时间后重试
-        echo "Retrying in $RETRY_INTERVAL seconds..."
-        sleep $RETRY_INTERVAL
-    fi
-done
-sleep $RETRY_INTERVAL
-nslookup $MASTER_ADDR
-export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
+#         # 等待一段时间后重试
+#         echo "Retrying in $RETRY_INTERVAL seconds..."
+#         sleep $RETRY_INTERVAL
+#     fi
+# done
+# sleep $RETRY_INTERVAL
+# nslookup $MASTER_ADDR
+# export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
 
 sysctl -w fs.file-max=102400
 ulimit -n 65536
@@ -107,28 +107,59 @@ esac
 
 # DATA_DIR="/sharedata/sy/data/matrix-206b/"
 DATA_PATH="
-/sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_1
-/sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_2
-/sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_3
-/sharedata/zimoliu/scripts/data_process/res_stage2/TxT360_0.5_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/PreSelect-100B_1.0_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_2
-/sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_1
-/sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/ChineseWebText2_0.25_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/finemath_1.0
-/sharedata/zimoliu/scripts/data_process/res_stage2/opencoder-fineweb-math-corpus_1.0_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/AutoMathText_1.0
-/sharedata/zimoliu/scripts/data_process/res_stage2/open-web-math_1.0_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/open-web-math-pro_1.0_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/starcoderdata_0.5_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/opencoder_0.3_0
-/sharedata/zimoliu/scripts/data_process/res_stage2/opencoder_0.3_1
+/sharedata/zimoliu/scripts/data_process/res_stage3/wikimedia-wikipedia-wiki_zh_1.0_0
+/sharedata/zimoliu/data/megatron-format-dataset/math/GSM8K_zh/GSM8K_zh_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/math/MATH-Hard/MATH-Hard_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/math/MetaMathQA-40K/MetaMathQA-40K_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/math/MetaMathQA_GSM8K_zh/MetaMathQA_GSM8K_zh_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-100k-en-zh-mix/orca-math-word-problems-100k-en-zh-mix_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-200k/orca-math-word-problems-200k_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2-Pro-200K-Chinese/Magpie-Qwen2-Pro-200K-Chinese_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Coder-Pro-300K-v0.1/Magpie-Qwen2.5-Coder-Pro-300K-v0.1_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Math-Pro-300K-v0.1/Magpie-Qwen2.5-Math-Pro-300K-v0.1_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Pro-300K-Filtered/Magpie-Qwen2.5-Pro-300K-Filtered_text_document
+/sharedata/zimoliu/scripts/data_process/res_stage3/AutoMathText_1.0_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/CNNovel125K_0.2_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_1
+/sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_2
+/sharedata/zimoliu/scripts/data_process/res_stage3/DCLM-pro_0.4_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/DCLM-pro_0.4_1
+/sharedata/zimoliu/scripts/data_process/res_stage3/FineFineWeb_0.05_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/FineFineWeb_0.05_1
+/sharedata/zimoliu/scripts/data_process/res_stage3/Retrieve-Pile_0.5_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/TxT360_0.5_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/finemath_1.0_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/fineweb-edu-chinese-V2.1_1.0_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/open-web-math-pro_1.0_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/open-web-math_1.0_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/opencoder-fineweb-math-corpus_1.0_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_0
+/sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_1
+/sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_2
+/sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_3
 "
 # /sharedata/zimoliu/scripts/data_process/validation_dataset_res/FineFineWeb_1.0_0
 # /sharedata/zimoliu/scripts/data_process/validation_dataset_res/fineweb-edu-chinese-V2.1_1.0_0
 
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_1
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_2
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_3
+# /sharedata/zimoliu/scripts/data_process/res_stage2/TxT360_0.5_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/PreSelect-100B_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_2
+# /sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_1
+# /sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/ChineseWebText2_0.25_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/finemath_1.0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/opencoder-fineweb-math-corpus_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/AutoMathText_1.0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/open-web-math_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/open-web-math-pro_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/starcoderdata_0.5_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/opencoder_0.3_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/opencoder_0.3_1
 
 
 # VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
@@ -141,13 +172,13 @@ export NCCL_IB_TIMEOUT=19
 export NCCL_IB_QPS_PER_CONNECTION=8
 export NCCL_SOCKET_NTHREADS=8
 export NCCL_IB_SL=1
-export NCCL_IB_DISABLE=0
+# export NCCL_IB_DISABLE=0
 # export NCCL_DEBUG=INFO
-export NCCL_SOCKET_IFNAME=eth0
-export NCCL_IB_HCA=mlx5_0:1,mlx5_1:1,mlx5_2:1,mlx5_3:1,mlx5_6:1,mlx5_7:1
+# export NCCL_SOCKET_IFNAME=eth0
+# export NCCL_IB_HCA=mlx5_0:1,mlx5_1:1,mlx5_2:1,mlx5_3:1,mlx5_6:1,mlx5_7:1
 # ,mlx5_8:1
 # export NCCL_DEBUG_SUBSYS=INIT,ENV,GRAPH
-export NCCL_IB_GID_INDEX=3
+# export NCCL_IB_GID_INDEX=3
 # export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # export NCCL_BLOCKING_WAIT=1
 
@@ -161,8 +192,8 @@ export NCCL_IB_GID_INDEX=3
 # export WORLD_SIZE=$(($GPUS_PER_NODE*$NUM_NODES))
 # 从环境变量中读取值
 GPUS_PER_NODE=${GPUS_PER_NODE:-8}
-# MASTER_ADDR=${MASTER_ADDR:-"localhost"}
-MASTER_IP=${MASTER_IP:-"localhost"}
+MASTER_ADDR=${MASTER_ADDR:-"localhost"}
+# MASTER_IP=${MASTER_IP:-"localhost"}
 MASTER_PORT=${MASTER_PORT:-6000}
 NUM_NODES=${NUM_NODES:-1}
 NODE_RANK=${NODE_RANK:-0}
@@ -170,13 +201,13 @@ WORLD_SIZE=$(($GPUS_PER_NODE*$NUM_NODES))
 
 # 打印环境变量的值
 echo "GPUS_PER_NODE: $GPUS_PER_NODE"
-echo "MASTER_IP: $MASTER_IP"
+echo "MASTER_IP: $MASTER_ADDR"
 echo "MASTER_PORT: $MASTER_PORT"
 echo "NUM_NODES: $NUM_NODES"
 echo "NODE_RANK: $NODE_RANK"
 echo "WORLD_SIZE: $WORLD_SIZE"
 
-export MASTER_ADDR=$MASTER_IP
+export MASTER_ADDR=$MASTER_ADDR
 export MASTER_PORT=6000
 export NODE_RANK=$NODE_RANK
 export NNODES=$NUM_NODES
@@ -185,7 +216,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 PROJECT_DIR="mamba_moe"
 EXP_NAME="jamba_60B_fp8_test_mbs4_e4m3_tev21_continue_from_teckpt"
-GROUP_NAME="jamba_fp8_stage2"
+GROUP_NAME="jamba_fp8_stage3_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
@@ -206,9 +237,12 @@ mkdir -p ${WANDB_DIR}
 
 SEQ_LEN=4096
 TRAIN_SAMPLES=409600000  # 1600b tokens
-LR_WARMUP_SAMPLES=102400
-# LR_DECAY_SAMPLES=409574400 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
-LR_DECAY_SAMPLES=409497600 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+LR_WARMUP_SAMPLES=1638400
+LR_DECAY_SAMPLES=407961600 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+# LR_DECAY_SAMPLES=409497600
+# LR_WARMUP_SAMPLES=102400
+# # LR_DECAY_SAMPLES=409574400 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+# LR_DECAY_SAMPLES=409497600 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
 
 
 
@@ -250,9 +284,9 @@ GPT_MODEL_ARGS=(
     # --no-gradient-accumulation-fusion
 
 
-    --use-precision-aware-optimizer
-    --exp-avg-dtype fp16
-    --exp-avg-sq-dtype fp16
+    # --use-precision-aware-optimizer
+    # --exp-avg-dtype fp16
+    # --exp-avg-sq-dtype fp16
     # --use-bf16mv-optimizer
     # --main-grads-dtype bf16
 
@@ -281,7 +315,7 @@ GPT_MODEL_ARGS=(
     --knowledge-block-heads-num 32
     --knowledge-block-heads-dim 128
     
-    --seed 42
+    --seed 3142
     # --no-rope-fusion
 
     --use-mcore-models
@@ -309,6 +343,7 @@ MOE_ARGS=(
     --input-conv-freq 4
     # --input-conv-start-layer-idx 5
     --conv-attention-kernel-size 4
+    # --moe-router-dtype fp32
 
     # --moe-layer-recompute
 
@@ -344,7 +379,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 4
+    --micro-batch-size 8
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256
@@ -354,12 +389,13 @@ TRAINING_ARGS=(
     --lr-warmup-samples $LR_WARMUP_SAMPLES
     --lr-decay-samples $LR_DECAY_SAMPLES
     --weight-decay 0.1 
+    # --optimizer muon
     --adam-beta1 0.9 
     --adam-beta2 0.95 
     --init-method-std 0.006 
     --clip-grad 1.0 
     --bf16
-    --fp8-format e4m3
+    # --fp8-format e4m3
     # --fp8-format hybrid
     --lr 2.0e-4
     --lr-decay-style cosine 

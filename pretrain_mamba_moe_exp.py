@@ -1,5 +1,14 @@
 # Copyright (c) 2024, NVIDIA CORPORATION.  All rights reserved.
 """Pretrain Mamba."""
+# from patchs import patch
+# patch(
+#     # dpsk_fp8=True, 
+#     # zb2p=True, 
+#       cross_entropy_loss=True, 
+#     #   bf16mv_adam=False, 
+#       swiglu=True,
+#     #   fa3=False
+#     )
 
 import os
 import torch
