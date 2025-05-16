@@ -1,37 +1,37 @@
-#!/bin/bash
-MAX_RETRIES=100  # 最大重试次数
-RETRY_INTERVAL=10  # 每次重试的间隔时间（秒）
+# #!/bin/bash
+# MAX_RETRIES=100  # 最大重试次数
+# RETRY_INTERVAL=10  # 每次重试的间隔时间（秒）
 
-# 循环执行 nslookup，直到成功解析地址
-retry_count=0
-while true; do
-    # 执行 nslookup 命令
-    nslookup_output=$(nslookup "$MASTER_ADDR" 2>&1)
-    nslookup_status=$?
+# # 循环执行 nslookup，直到成功解析地址
+# retry_count=0
+# while true; do
+#     # 执行 nslookup 命令
+#     nslookup_output=$(nslookup "$MASTER_ADDR" 2>&1)
+#     nslookup_status=$?
 
-    # 检查 nslookup 是否成功
-    if [ $nslookup_status -eq 0 ]; then
-        echo "Successfully resolved $MASTER_ADDR"
-        break  # 成功解析后退出循环
-    else
-        echo "Failed to resolve $MASTER_ADDR (Attempt $retry_count/$MAX_RETRIES):"
-        echo "$nslookup_output"
-        retry_count=$((retry_count + 1))
+#     # 检查 nslookup 是否成功
+#     if [ $nslookup_status -eq 0 ]; then
+#         echo "Successfully resolved $MASTER_ADDR"
+#         break  # 成功解析后退出循环
+#     else
+#         echo "Failed to resolve $MASTER_ADDR (Attempt $retry_count/$MAX_RETRIES):"
+#         echo "$nslookup_output"
+#         retry_count=$((retry_count + 1))
 
-        # 如果达到最大重试次数，退出脚本
-        if [ $retry_count -ge $MAX_RETRIES ]; then
-            echo "Failed to resolve $MASTER_ADDR after $MAX_RETRIES attempts. Exiting."
-            exit 1
-        fi
+#         # 如果达到最大重试次数，退出脚本
+#         if [ $retry_count -ge $MAX_RETRIES ]; then
+#             echo "Failed to resolve $MASTER_ADDR after $MAX_RETRIES attempts. Exiting."
+#             exit 1
+#         fi
 
-        # 等待一段时间后重试
-        echo "Retrying in $RETRY_INTERVAL seconds..."
-        sleep $RETRY_INTERVAL
-    fi
-done
-sleep $RETRY_INTERVAL
-nslookup $MASTER_ADDR
-export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
+#         # 等待一段时间后重试
+#         echo "Retrying in $RETRY_INTERVAL seconds..."
+#         sleep $RETRY_INTERVAL
+#     fi
+# done
+# sleep $RETRY_INTERVAL
+# nslookup $MASTER_ADDR
+# export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
 
 sysctl -w fs.file-max=102400
 ulimit -n 65536
@@ -96,7 +96,7 @@ case "${MODEL_SCALE}" in
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=16384
+        GLOBAL_BATCH_SIZE=1024
         ;;
     *)
         echo "Invalid version specified"
@@ -174,8 +174,8 @@ export NCCL_IB_DISABLE=1
 # export WORLD_SIZE=$(($GPUS_PER_NODE*$NUM_NODES))
 # 从环境变量中读取值
 GPUS_PER_NODE=${GPUS_PER_NODE:-8}
-# MASTER_ADDR=${MASTER_ADDR:-"localhost"}
-MASTER_IP=${MASTER_IP:-"localhost"}
+MASTER_ADDR=${MASTER_ADDR:-"localhost"}
+# MASTER_IP=${MASTER_IP:-"localhost"}
 MASTER_PORT=${MASTER_PORT:-6000}
 NUM_NODES=${NUM_NODES:-1}
 NODE_RANK=${NODE_RANK:-0}
@@ -183,13 +183,13 @@ WORLD_SIZE=$(($GPUS_PER_NODE*$NUM_NODES))
 
 # 打印环境变量的值
 echo "GPUS_PER_NODE: $GPUS_PER_NODE"
-echo "MASTER_IP: $MASTER_IP"
+echo "MASTER_IP: $MASTER_ADDR"
 echo "MASTER_PORT: $MASTER_PORT"
 echo "NUM_NODES: $NUM_NODES"
 echo "NODE_RANK: $NODE_RANK"
 echo "WORLD_SIZE: $WORLD_SIZE"
 
-export MASTER_ADDR=$MASTER_IP
+export MASTER_ADDR=$MASTER_ADDR
 export MASTER_PORT=6000
 export NODE_RANK=$NODE_RANK
 export NNODES=$NUM_NODES
@@ -197,7 +197,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_fp8_e4m3_tev21_official_mbs8_gpu256_continue_from_te_ckpt22000_v6"
+EXP_NAME="jamba_60B_fp8_e4m3_tev21_official_mbs4_gpu32_continue_from_te_ckpt22000_v0"
 GROUP_NAME="jamba_fp8_stage3"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
@@ -220,7 +220,7 @@ mkdir -p ${WANDB_DIR}
 
 SEQ_LEN=4096
 TRAIN_SAMPLES=409600000  # 1600b tokens
-LR_WARMUP_SAMPLES=4096000
+LR_WARMUP_SAMPLES=102400
 LR_DECAY_SAMPLES=405504000 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
 # LR_DECAY_SAMPLES=409497600
 # LR_WARMUP_SAMPLES=102400
@@ -326,7 +326,7 @@ MOE_ARGS=(
     --input-conv-freq 4
     # --input-conv-start-layer-idx 5
     --conv-attention-kernel-size 4
-    # --moe-router-dtype fp32
+    --moe-router-dtype fp32
 
     # --moe-layer-recompute
 
@@ -378,7 +378,7 @@ TRAINING_ARGS=(
     --init-method-std 0.006 
     --clip-grad 1.0 
     --bf16
-    # --fp8-format e4m3
+    --fp8-format e4m3
     # --fp8-format hybrid
     --lr 1.85e-4
     --lr-decay-style cosine 

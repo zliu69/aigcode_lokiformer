@@ -310,7 +310,7 @@ class GPTDataset(MegatronDataset):
                 token_ids = self.dataset.get(self.document_index[i], offset=offset, length=length)
                 # token_ids_orig_len_list.append(len(token_ids))
                 if i < doc_index_end:
-                    if token_ids[-1] != 151645:
+                    if token_ids[-1] != 151645 or token_ids[-1] != 151643:
                         # token_ids.append(151645)
                         token_ids = numpy.append(token_ids, 151645)
                         add_idx_count = add_idx_count + 1

@@ -17,17 +17,20 @@ counts = idx_file.sequence_count
 print('*'*50 + f' 数据总数量: {counts}')
 
 inp = '0'
+sample_idx = 0
 while inp != 'q':
     sample_idx = random.randint(0, counts-1)
+    
     token_ids = mmap_file.read(idx_file.dtype, idx_file.sequence_lengths[sample_idx], idx_file.sequence_pointers[sample_idx])
     print('*'*50 + f' sample_idx: {sample_idx}' + ' / ' + f'{counts}')
     if args.show_token_ids:
         print('*'*50 + f' token_ids:')
         print(token_ids)
+        print("len: {}\n".format(len(token_ids)))
     
     print('*'*50 + f' decoding contents:')
     print(tokenizer.decode(token_ids, skip_special_tokens=False))
-
+    # sample_idx = sample_idx + 1
     inp = input('input “q” will be quited, other will continue: ')
 
 # '''

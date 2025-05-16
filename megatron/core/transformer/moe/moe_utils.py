@@ -339,8 +339,8 @@ def unpermute(
             permuted_probs = probs_T_1D.index_select(0, indices_1D)
         else:
             permuted_probs = probs.T.contiguous().masked_select(routing_map.T.contiguous())
-        permuted_tokens = permuted_tokens * permuted_probs.unsqueeze(-1)
-
+        permuted_tokens = (permuted_tokens * permuted_probs.unsqueeze(-1)).to(dtype=permuted_tokens.dtype)
+        # print("### permuted_tokens unpermute output dtype: {}".format(permuted_tokens.dtype))
     # Create an output tensor filled with zeros
     output_tokens = torch.zeros(
         restore_shape, device=permuted_tokens.device, dtype=permuted_tokens.dtype

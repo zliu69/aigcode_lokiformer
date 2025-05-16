@@ -96,7 +96,7 @@ case "${MODEL_SCALE}" in
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=16384
+        GLOBAL_BATCH_SIZE=32768
         ;;
     *)
         echo "Invalid version specified"
@@ -111,20 +111,20 @@ DATA_PATH="
 /sharedata/zimoliu/data/megatron-format-dataset/math/GSM8K_zh/GSM8K_zh_text_document
 /sharedata/zimoliu/data/megatron-format-dataset/math/MATH-Hard/MATH-Hard_text_document
 /sharedata/zimoliu/data/megatron-format-dataset/math/MetaMathQA-40K/MetaMathQA-40K_text_document
-/sharedata/zimoliu/data/megatron-format-dataset/math/MetaMathQA_GSM8K_zh/MetaMathQA_GSM8K_zh_text_document
-/sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-100k-en-zh-mix/orca-math-word-problems-100k-en-zh-mix_text_document
-/sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-200k/orca-math-word-problems-200k_text_document
-/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2-Pro-200K-Chinese/Magpie-Qwen2-Pro-200K-Chinese_text_document
-/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Coder-Pro-300K-v0.1/Magpie-Qwen2.5-Coder-Pro-300K-v0.1_text_document
-/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Math-Pro-300K-v0.1/Magpie-Qwen2.5-Math-Pro-300K-v0.1_text_document
-/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Pro-300K-Filtered/Magpie-Qwen2.5-Pro-300K-Filtered_text_document
 /sharedata/zimoliu/scripts/data_process/res_stage3/AutoMathText_1.0_0
 /sharedata/zimoliu/scripts/data_process/res_stage3/CNNovel125K_0.2_0
 /sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_0
 /sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_1
 /sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_2
+/sharedata/zimoliu/data/megatron-format-dataset/math/MetaMathQA_GSM8K_zh/MetaMathQA_GSM8K_zh_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-100k-en-zh-mix/orca-math-word-problems-100k-en-zh-mix_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-200k/orca-math-word-problems-200k_text_document
 /sharedata/zimoliu/scripts/data_process/res_stage3/DCLM-pro_0.4_0
 /sharedata/zimoliu/scripts/data_process/res_stage3/DCLM-pro_0.4_1
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2-Pro-200K-Chinese/Magpie-Qwen2-Pro-200K-Chinese_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Coder-Pro-300K-v0.1/Magpie-Qwen2.5-Coder-Pro-300K-v0.1_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Math-Pro-300K-v0.1/Magpie-Qwen2.5-Math-Pro-300K-v0.1_text_document
+/sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Pro-300K-Filtered/Magpie-Qwen2.5-Pro-300K-Filtered_text_document
 /sharedata/zimoliu/scripts/data_process/res_stage3/FineFineWeb_0.05_0
 /sharedata/zimoliu/scripts/data_process/res_stage3/FineFineWeb_0.05_1
 /sharedata/zimoliu/scripts/data_process/res_stage3/Retrieve-Pile_0.5_0
@@ -197,7 +197,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_fp8_e4m3_tev21_official_mbs8_gpu256_continue_from_te_ckpt22000_v5"
+EXP_NAME="jamba_60B_fp8_e4m3_tev21_official_mbs8_gpu256_continue_from_te_ckpt22000_v8"
 GROUP_NAME="jamba_fp8_stage3"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
@@ -220,8 +220,8 @@ mkdir -p ${WANDB_DIR}
 
 SEQ_LEN=4096
 TRAIN_SAMPLES=409600000  # 1600b tokens
-LR_WARMUP_SAMPLES=4096000
-LR_DECAY_SAMPLES=405504000 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+LR_WARMUP_SAMPLES=16384000
+LR_DECAY_SAMPLES=393216000 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
 # LR_DECAY_SAMPLES=409497600
 # LR_WARMUP_SAMPLES=102400
 # # LR_DECAY_SAMPLES=409574400 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
@@ -326,7 +326,7 @@ MOE_ARGS=(
     --input-conv-freq 4
     # --input-conv-start-layer-idx 5
     --conv-attention-kernel-size 4
-    # --moe-router-dtype fp32
+    --moe-router-dtype fp32
 
     # --moe-layer-recompute
 
@@ -378,9 +378,9 @@ TRAINING_ARGS=(
     --init-method-std 0.006 
     --clip-grad 1.0 
     --bf16
-    --fp8-format e4m3
+    # --fp8-format e4m3
     # --fp8-format hybrid
-    --lr 1.85e-4
+    --lr 1.8e-4
     --lr-decay-style cosine 
     --min-lr 1.7e-4
     --distributed-backend nccl
