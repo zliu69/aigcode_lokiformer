@@ -136,6 +136,7 @@ def get_jamba_stack_spec(config: TransformerConfig, use_transformer_engine: bool
                             config.multi_latent_attention, 
                             config.fp8, 
                             config.moe_use_legacy_grouped_gemm,
+                            config.use_multi_token
                             )
         
     else:
@@ -169,6 +170,7 @@ def get_jamba_stack_spec(config: TransformerConfig, use_transformer_engine: bool
                             config.multi_latent_attention, 
                             config.fp8, 
                             config.moe_use_legacy_grouped_gemm,
+                            config.use_multi_token
                             )
 
         
@@ -254,6 +256,7 @@ def get_gpt_layer_with_transformer_engine_spec(
     multi_latent_attention: Optional[bool] = False,
     fp8: Optional[str] = None,  # pylint: disable=unused-arguments
     moe_use_legacy_grouped_gemm: Optional[bool] = False,
+    use_multi_token: Optional[bool] = False,
 ) -> ModuleSpec:
     """Use this spec to use lower-level Transformer Engine modules (required for fp8 training).
 
@@ -408,6 +411,7 @@ def get_gpt_layer_with_local_spec(
     multi_latent_attention: Optional[bool] = False,
     fp8: Optional[str] = None,  # pylint: disable=unused-arguments
     moe_use_legacy_grouped_gemm: Optional[bool] = False,
+    use_multi_token: Optional[bool] = False,
 ) -> ModuleSpec:
     """Use this spec to use lower-level Transformer Engine modules (required for fp8 training).
 
@@ -449,7 +453,7 @@ def get_gpt_layer_with_local_spec(
                             linear_q_up_proj=ColumnParallelLinear,
                             linear_kv_down_proj=ColumnParallelLinear,
                             linear_kv_up_proj=ColumnParallelLinear,
-                            core_attention=DotProductAttention,
+                            core_attention= DotProductAttention,
                             linear_proj=RowParallelLinear,
                             q_layernorm=LNImpl if qk_layernorm else IdentityOp,
                             kv_layernorm=LNImpl if qk_layernorm else IdentityOp,
@@ -475,7 +479,7 @@ def get_gpt_layer_with_local_spec(
                         submodules=KnoledgeAttentionSubmodules(
                             kn_layernorm=LNImpl,
                             kn_up_proj=ColumnParallelLinear,
-                            core_attention=DotProductAttention,
+                            core_attention= DotProductAttention,
                             kn_att_out_proj=RowParallelLinear,
                         ),
                     ),
@@ -519,7 +523,7 @@ def get_gpt_layer_with_local_spec(
                     params={"attn_mask_type": AttnMaskType.causal},
                     submodules=SelfAttentionSubmodules(
                         linear_qkv=ColumnParallelLinear,
-                        core_attention=DotProductAttention,
+                        core_attention= DotProductAttention,
                         linear_proj=RowParallelLinear,
                         q_layernorm=LNImpl if qk_layernorm else IdentityOp,
                         k_layernorm=LNImpl if qk_layernorm else IdentityOp,

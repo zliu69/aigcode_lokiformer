@@ -393,6 +393,13 @@ class TransformerConfig(ModelParallelConfig):
     input_conv_start_layer_idx: int = 0
     """Start layer idx of 1d convolutional attention to use on input."""
 
+
+    input_conv2d_freq: int = None
+    """Frequency of 1d convolution to use on input."""
+
+    input_conv2d_start_layer_idx: int = 0
+    """Start layer idx of 1d convolutional attention to use on input."""
+
     input_conv_init: float = None
     """1d convolution init param."""
 
@@ -425,6 +432,12 @@ class TransformerConfig(ModelParallelConfig):
 
     hybrid_mlp_moe: bool = False
     """Enable hybrid mlp & moe in hybrid mamba."""
+
+    use_ssmax: bool = False
+    """Enable ssmax."""
+
+    use_multi_token: bool = False
+    """Enable multi-token attention."""
 
     ##################
     # Context Parallel

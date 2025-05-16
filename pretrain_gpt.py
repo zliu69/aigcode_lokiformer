@@ -213,10 +213,18 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
     """
     args = get_args()
 
+    # 处理主损失
     losses = output_tensor.float()
     loss_mask = loss_mask.view(-1).float()
     total_tokens = loss_mask.sum()
     loss = torch.cat([torch.sum(losses.view(-1) * loss_mask).view(1), total_tokens.view(1)])
+
+    # 处理L2损失
+    if hasattr(output_tensor, 'extra') and 'l2_loss' in output_tensor.extra:
+        l2_loss = output_tensor.extra['l2_loss']
+        if l2_loss is not None:
+            # 将L2损失添加到主损失中
+            loss[0] = loss[0] + l2_loss
 
     if args.context_parallel_size > 1:
         torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group())
@@ -256,10 +264,18 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
     torch.distributed.all_reduce(reporting_loss, group=mpu.get_data_parallel_group())
 
     local_num_tokens = loss[1].clone().detach().to(torch.int)
+    
+    # 添加L2损失到报告指标中
+    report_dict = {'lm loss': (reporting_loss[0], reporting_loss[1])}
+    if hasattr(output_tensor, 'extra') and 'l2_loss' in output_tensor.extra:
+        l2_loss = output_tensor.extra['l2_loss']
+        if l2_loss is not None:
+            report_dict['l2 loss'] = l2_loss.item()
+    
     return (
         loss[0] * args.context_parallel_size,
         local_num_tokens,
-        {'lm loss': (reporting_loss[0], reporting_loss[1])},
+        report_dict,
     )
 
 

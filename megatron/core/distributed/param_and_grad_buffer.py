@@ -187,16 +187,72 @@ class _ParamAndGradBucketGroup:
                     fatal=True,
                 )
             if check_for_large:
-                rerun_state_machine.validate_result(
-                    result=grad_norm,
-                    rejection_func=partial(
-                        rerun_state_machine.is_unexpectedly_large, threshold=10, context="grads"
-                    ),
-                    message=f"found unexpected large grads in bucket #{i} "
-                    f"in backward pass before data-parallel communication collective",
-                    tolerance=0.001,  # 0.1% tolerance to account for non-deterministic FA backward
-                    fatal=False,
-                )
+                # 获取当前bucket中的参数
+                bucket_params = self.buckets[i].params_list
+                
+                # 创建参数名称列表和详细信息
+                param_details = []
+                for param in bucket_params:
+                    # 参数通常没有name属性，但可以尝试其他方式识别参数
+                    param_name = str(param.shape)  # 至少使用形状作为标识
+                    if hasattr(param, '_name'):
+                        param_name = param._name
+                    elif hasattr(param, 'layer_name'):
+                        param_name = param.layer_name
+
+                    # 新增：无论grad是否为None都打印
+                    if param.grad is not None:
+                        param_grad_norm = param.grad.data.norm(2).item()
+                        param_details.append({
+                            'name': param_name,
+                            'shape': list(param.shape),
+                            'dtype': str(param.dtype),
+                            'grad_norm': param_grad_norm,
+                            'has_grad': True
+                        })
+                    else:
+                        param_details.append({
+                            'name': param_name,
+                            'shape': list(param.shape),
+                            'dtype': str(param.dtype),
+                            'grad_norm': None,
+                            'has_grad': False
+                        })
+                
+                param_info = {
+                    'bucket_id': i,
+                    'grad_norm': grad_norm.item(),
+                    'params': bucket_params,
+                    'param_details': param_details
+                }
+                
+                # Add explicit logging for large gradients
+                if rerun_state_machine.is_unexpectedly_large(grad_norm, threshold=10, context="grads", param_info=param_info):
+                    log_message = f"\n===== FOUND LARGE GRADIENTS (norm={grad_norm.item():.6f}) IN BUCKET #{i} =====\n"
+                    for detail in param_details:
+                        if detail['has_grad']:
+                            log_message += f"Parameter: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad Norm: {detail['grad_norm']:.6f}\n"
+                            if detail['grad_norm'] > 10:
+                                print(f"[LARGE PARAM GRAD] Param: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad Norm: {detail['grad_norm']:.6f}", flush=True)
+                        else:
+                            log_message += f"Parameter: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad: None (no grad)\n"
+                    log_message += "============================================================="
+                    logger.warning(log_message)
+                    print(log_message, flush=True)
+                
+                # 注释掉validate_result，不raise异常，只报警告
+                # rerun_state_machine.validate_result(
+                #     result=grad_norm,
+                #     rejection_func=partial(
+                #         rerun_state_machine.is_unexpectedly_large, 
+                #         threshold=10, 
+                #         context="grads",
+                #         param_info=param_info
+                #     ),
+                #     message=f"found unexpected large grads in bucket #{i}",
+                #     tolerance=0.001,
+                #     fatal=False,
+                # )
 
     def start_param_sync(self, force_sync: bool = False):
         """

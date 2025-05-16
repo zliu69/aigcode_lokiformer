@@ -8,7 +8,7 @@ from typing import List, Optional, Tuple, Union
 from contextlib import nullcontext
 import inspect
 
-from megatron.training import get_args
+from megatron.training import get_args, get_model
 from megatron.training import print_rank_0
 from megatron.training import get_timers
 from megatron.training import get_tokenizer
@@ -185,7 +185,7 @@ def get_batch(data_iterator):
 SPIKY_LOSS_FACTOR = 10
 
 
-def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
+def loss_func(loss_mask: torch.Tensor, model, output_tensor: torch.Tensor):
     """Loss function.
 
     Args:
@@ -207,6 +207,9 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
 
     if args.context_parallel_size > 1:
         torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group())
+
+
+
 
     # Check individual rank losses are not NaN prior to DP all-reduce.
     rerun_state_machine = get_rerun_state_machine()
@@ -238,6 +241,7 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
             tolerance=0.0,        # forward pass calculations are determinisic
             fatal=False,
         )
+
 
     # Reduce loss for logging.
     reporting_loss = loss.clone().detach()
@@ -273,7 +277,7 @@ def forward_step(data_iterator, model: MambaMoEModel):
         output_tensor = model(tokens, position_ids, attention_mask,
                               labels=labels)
 
-    return output_tensor, partial(loss_func, loss_mask)
+    return output_tensor, partial(loss_func, loss_mask, model)
 
 
 def is_dataset_built_on_rank():

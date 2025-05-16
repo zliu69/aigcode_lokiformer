@@ -657,6 +657,7 @@ class RerunStateMachine:
         context: str,
         num_samples: int = 100,
         resample: bool = False,
+        param_info: Optional[dict] = None
     ) -> bool:
         """Helper method to estimate whether a result is unexpectedly large.
 
@@ -675,33 +676,11 @@ class RerunStateMachine:
             num_samples: the sample size used to estimate the max value.
                 Default is 100 value samples.
             reset: whether to resample the max value. Default is False.
+            param_info: optional dictionary with additional parameter information
+                when checking gradients. Should include 'model', 'name', etc.
         Returns:
             A boolean telling whether the current loss deviates from the previous
             loss by a factor greater than the threshold
-
-        This method can be passed as a rejection function to the validate_result()
-        method.
-
-        Example usage:
-
-            def train_step(data_iterator, ...):
-                rerun_machine = get_rerun_machine()
-                while rerun_machine.should_rerun_forward_and_backward(data_iterator):
-                    optimizer.zero_grad()
-                    data = next(data)
-                    outputs = model(data)
-                    loss = loss_fn(outputs)
-                    rerun_machine.validate_result(
-                        result=loss,
-                        rejection_func=partial(
-                            rerun_machine.is_unexpectedly_large,
-                            threshold=10,
-                            context="loss",
-                        ),
-                        message="Spiky loss",
-                        tolerance=0.0,
-                        fatal=False,
-                    )
         """
 
         value: float = math.fabs(result.item())
@@ -718,7 +697,97 @@ class RerunStateMachine:
                 logger.warning(f"Max value for {context}: {self.max_values[context]}")
             return False
 
-        return value >= self.max_values[context] * threshold
+        is_large = value >= self.max_values[context] * threshold
+        
+        # 如果检测到大梯度，且提供了参数信息，则输出详细信息
+        if is_large and param_info is not None and context == "grads":
+            rank = _safe_get_rank()
+            node = os.uname()[1]
+            device = torch.cuda.current_device()
+            
+            logger.warning(f"\n检测到大梯度！在 Rank {rank}, 节点 {node}, 设备 {device}")
+            logger.warning(f"Bucket ID: {param_info.get('bucket_id', 'unknown')}")
+            logger.warning(f"整体梯度范数: {value:.6f}")
+            logger.warning(f"阈值: {self.max_values[context] * threshold:.6f} (最大值 {self.max_values[context]:.6f} × {threshold})")
+            
+            # 显示各参数详细信息
+            if 'param_details' in param_info:
+                total_norm = param_info['grad_norm']
+                logger.warning("\n参数详细信息:")
+                
+                # 按梯度范数从大到小排序
+                sorted_params = sorted(param_info['param_details'], 
+                                      key=lambda x: x.get('grad_norm', 0), 
+                                      reverse=True)
+                
+                for i, p_info in enumerate(sorted_params[:5]):  # 只显示前5个最大梯度
+                    name = p_info.get('name', 'unknown')
+                    norm = p_info.get('grad_norm', 0)
+                    shape = p_info.get('shape', 'unknown')
+                    dtype = p_info.get('dtype', 'unknown')
+                    
+                    percent = (norm / total_norm * 100) if total_norm > 0 else 0
+                    logger.warning(f"  {i+1}. 参数: {name}")
+                    logger.warning(f"     梯度范数: {norm:.6f} ({percent:.2f}% of total)")
+                    logger.warning(f"     形状: {shape}, 类型: {dtype}")
+            
+            logger.warning("========================\n")
+        
+        return is_large
+
+    def check_for_large_gradients(
+        self,
+        model,
+        max_norm: float = 10.0,
+        context: str = "grads"
+    ) -> list:
+        """检查模型中的大梯度并返回详细信息。
+        
+        Args:
+            model: 要检查的模型
+            max_norm: 梯度范数阈值
+            context: 上下文标识符
+        
+        Returns:
+            list: 包含大梯度参数信息的列表
+        """
+        large_grads = []
+        total_norm_squared = 0.0
+        
+        # 遍历所有模型参数
+        for name, param in model.named_parameters():
+            if param.grad is not None:
+                grad_norm = param.grad.data.norm(2).item()
+                total_norm_squared += grad_norm ** 2
+                
+                # 检查是否超过阈值
+                if grad_norm > max_norm:
+                    # 使用带参数信息的is_unexpectedly_large来验证
+                    param_info = {
+                        'name': name,
+                        'model': model,
+                        'norm': grad_norm
+                    }
+                    
+                    is_large = self.is_unexpectedly_large(
+                        torch.tensor(grad_norm),
+                        threshold=1.0,  # 这里使用1.0是因为我们已经与max_norm比较过了
+                        context=context,
+                        param_info=param_info
+                    )
+                    
+                    if is_large:
+                        large_grads.append(param_info)
+        
+        # 计算总梯度范数
+        total_norm = total_norm_squared ** 0.5
+        
+        # 如果有大梯度，打印总结信息
+        if large_grads and _safe_get_rank() == 0:
+            logger.warning(f"发现 {len(large_grads)} 个参数梯度超过阈值 {max_norm}.")
+            logger.warning(f"总梯度范数: {total_norm:.6f}")
+        
+        return large_grads
 
     def state_dict(self, data_iterator: DataIteratorArgType, use_dist_ckpt: bool) -> dict[str, Any]:
         """Method that returns a state dict to be checkpointed.

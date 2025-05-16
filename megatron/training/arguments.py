@@ -1386,6 +1386,8 @@ def _add_training_args(parser):
     group.add_argument('--check-for-large-grads', action='store_true',
                        help='Check for unexpectedly large grads',
                        dest='check_for_large_grads')
+    group.add_argument('--max-gradient-norm', type=float, default=10.0,
+                  help='Threshold for gradient norm warning')
     group.add_argument('--distribute-saved-activations',
                        action='store_true',
                        help='If set, distribute recomputed activations '
@@ -1801,6 +1803,8 @@ def _add_checkpointing_args(parser):
                             ' Check StrictHandling docs for flags meaning.'
                             ' NOTE: This flag controls only distributed checkpoint'
                             ' load from storage, not loading state dict into the model.')
+    # parser.add_argument('--model-load-strict-for-checkpoint-only', action='store_true', 
+    #                help='Whether to strictly enforce all keys match when loading model state dict for checkpoint only')
     return parser
 
 
@@ -2355,6 +2359,15 @@ def _add_moe_args(parser):
     group.add_argument('--use-kv-compressed-in-routing', action='store_true',
                        help='Enable kv compressed for router, only support for mla self attention.')
     
+
+
+    # con2d att
+    group.add_argument('--input-conv2d-freq', type=int, default=None,
+                       help='Frequency of 1d convolution to use on input.')
+    group.add_argument('--input-conv2d-start-layer-idx', type=int, default=0,
+                       help='Start layer idx of 1d convolutional attention to use on input.')
+
+
     # Knowledge block
     group.add_argument('--use-knowledge-block', action='store_true',
                        help='Enable knowledge block.')
@@ -2371,7 +2384,13 @@ def _add_moe_args(parser):
     
     group.add_argument('--hybrid-mlp-moe', action='store_true',
                        help='Enable hybrid mlp & moe in hybrid mamba.')
+    
 
+    group.add_argument('--use-ssmax', type=bool, default=False,
+                       help='Enable ssmax')
+    
+    group.add_argument('--use-multi-token', type=bool, default=False,
+                       help='Enable multi token')
     return parser
 
 def _add_mla_args(parser):
