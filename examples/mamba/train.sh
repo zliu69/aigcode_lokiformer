@@ -103,7 +103,7 @@ options=" \
        --attention-dropout 0.0 \
        --hidden-dropout 0.0 \
        --disable-bias-linear \
-       --normalization RMSNorm \
+       --normalization LayerNorm \
        --adam-beta1 0.9 \
        --adam-beta2 0.95 \
        --log-interval 10 \
@@ -118,7 +118,9 @@ options=" \
        --wandb-exp-name ${EXP_NAME} \
        --tensorboard-dir ${TENSORBOARD_DIR} \
        --log-timers-to-tensorboard \
-       --log-throughput "
+       --log-throughput \
+       --selective-checkpoint \
+       --context-parallel-size 1"
     #    --context-parallel-size 4 " 
        
        

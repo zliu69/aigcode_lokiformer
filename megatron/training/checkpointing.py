@@ -1519,7 +1519,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
 
     # Model.
     strict = False if args.retro_add_retriever else strict
-    strict = args.model_load_strict_for_checkpoint_only
+    #strict = args.model_load_strict_for_checkpoint_only
 
     if not skip_load_to_model_and_opt:
         

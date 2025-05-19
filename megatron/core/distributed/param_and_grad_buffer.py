@@ -193,12 +193,25 @@ class _ParamAndGradBucketGroup:
                 # 创建参数名称列表和详细信息
                 param_details = []
                 for param in bucket_params:
-                    # 参数通常没有name属性，但可以尝试其他方式识别参数
-                    param_name = str(param.shape)  # 至少使用形状作为标识
+                    # 尝试获取更有意义的参数名称
+                    param_name = "unknown"
+                    # 1. 尝试从参数对象获取名称
                     if hasattr(param, '_name'):
                         param_name = param._name
+                    # 2. 尝试从父模块获取名称
                     elif hasattr(param, 'layer_name'):
                         param_name = param.layer_name
+                    # 3. 尝试从父模块的name属性获取
+                    elif hasattr(param, 'name'):
+                        param_name = param.name
+                    # 4. 如果参数有父模块，尝试从父模块获取名称
+                    elif hasattr(param, 'parent_module'):
+                        parent = param.parent_module
+                        if hasattr(parent, 'name'):
+                            param_name = f"{parent.name}.{param_name}"
+                    # 5. 如果都没有，使用形状作为标识
+                    if param_name == "unknown":
+                        param_name = f"param_{param.shape}"
 
                     # 新增：无论grad是否为None都打印
                     if param.grad is not None:
@@ -210,14 +223,14 @@ class _ParamAndGradBucketGroup:
                             'grad_norm': param_grad_norm,
                             'has_grad': True
                         })
-                    else:
-                        param_details.append({
-                            'name': param_name,
-                            'shape': list(param.shape),
-                            'dtype': str(param.dtype),
-                            'grad_norm': None,
-                            'has_grad': False
-                        })
+                    # else:
+                    #     param_details.append({
+                    #         'name': param_name,
+                    #         'shape': list(param.shape),
+                    #         'dtype': str(param.dtype),
+                    #         'grad_norm': None,
+                    #         'has_grad': False
+                    #     })
                 
                 param_info = {
                     'bucket_id': i,
@@ -227,25 +240,25 @@ class _ParamAndGradBucketGroup:
                 }
                 
                 # Add explicit logging for large gradients
-                if rerun_state_machine.is_unexpectedly_large(grad_norm, threshold=10, context="grads", param_info=param_info):
-                    log_message = f"\n===== FOUND LARGE GRADIENTS (norm={grad_norm.item():.6f}) IN BUCKET #{i} =====\n"
+                if rerun_state_machine.is_unexpectedly_large(grad_norm, threshold=4.0, context="grads", param_info=param_info):
+                    #log_message = f"\n===== FOUND LARGE GRADIENTS (norm={grad_norm.item():.6f}) IN BUCKET #{i} =====\n"
+                    #log_message = ""
                     for detail in param_details:
                         if detail['has_grad']:
-                            log_message += f"Parameter: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad Norm: {detail['grad_norm']:.6f}\n"
+                            #log_message += f"Parameter: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad Norm: {detail['grad_norm']:.6f}\n"
                             if detail['grad_norm'] > 10:
                                 print(f"[LARGE PARAM GRAD] Param: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad Norm: {detail['grad_norm']:.6f}", flush=True)
-                        else:
-                            log_message += f"Parameter: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad: None (no grad)\n"
-                    log_message += "============================================================="
-                    logger.warning(log_message)
-                    print(log_message, flush=True)
+                            #log_message += f"Parameter: {detail['name']}, Shape: {detail['shape']}, Dtype: {detail['dtype']}, Grad: None (no grad)\n"
+                    
+                    # logger.warning(log_message)
+                    # print(log_message, flush=True)
                 
-                # 注释掉validate_result，不raise异常，只报警告
+
                 # rerun_state_machine.validate_result(
                 #     result=grad_norm,
                 #     rejection_func=partial(
                 #         rerun_state_machine.is_unexpectedly_large, 
-                #         threshold=10, 
+                #         threshold=3.0, 
                 #         context="grads",
                 #         param_info=param_info
                 #     ),
@@ -253,6 +266,7 @@ class _ParamAndGradBucketGroup:
                 #     tolerance=0.001,
                 #     fatal=False,
                 # )
+
 
     def start_param_sync(self, force_sync: bool = False):
         """
