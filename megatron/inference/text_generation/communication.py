@@ -152,6 +152,7 @@ def copy_from_last_to_first_pipeline_stage(size, dtype, tensor=None):
         tensor_ = _send_and_recv_from_last_to_first_pipeline_stage(tensor_)
         # Update the first stage tensor
         if is_first_stage and not is_contiguous:
+            # print("### copy_from_last_to_first_pipeline_stage: copied tensor: {}\n".format(tensor_))
             tensor[...] = tensor_
 
 
@@ -176,6 +177,7 @@ def broadcast_tensor(size, dtype, tensor=None, rank=0, data_parallel=False):
     group = None
     if data_parallel:
         group = parallel_state.get_model_parallel_group()
+        # print("### broadcast_tensor rank: {}, get_model_parallel_group: {}\n".format(torch.distributed.get_rank(), torch.distributed.get_process_group_ranks(group)))
 
     torch.distributed.broadcast(tensor, rank, group=group)
 

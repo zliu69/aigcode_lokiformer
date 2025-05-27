@@ -200,6 +200,60 @@ def get_checkpoint_name_with_diff_p(checkpoints_path, iteration, release=False,
     return os.path.join(common_path, basename)
 
 
+def get_checkpoint_names_with_diff_p(checkpoints_path, iteration, release=False,
+                        pipeline_parallel=None,
+                        tensor_rank=None, pipeline_rank=None,
+                        expert_parallel=None, expert_rank=None,
+                        return_base_dir=False, basename="model_optim_rng.pt", old_pp_num=None, old_ep_num=None):
+    """Determine the directory name for this rank's checkpoint."""
+    if release:
+        directory = 'release'
+    else:
+        directory = 'iter_{:07d}'.format(iteration)
+    # if return_base_dir:
+    #     common_path = os.path.join(checkpoints_path, directory)
+    #     return common_path
+
+    # Use both the tensor and pipeline MP rank.
+    if pipeline_parallel is None:
+        pipeline_parallel = (mpu.get_pipeline_model_parallel_world_size() > 1)
+    if tensor_rank is None:
+        tensor_rank = mpu.get_tensor_model_parallel_rank()
+    if pipeline_rank is None:
+        pipeline_rank = mpu.get_pipeline_model_parallel_rank()
+    if expert_parallel is None:
+        expert_parallel = (mpu.get_expert_model_parallel_world_size() > 1)
+    if expert_rank is None:
+        expert_rank = mpu.get_expert_model_parallel_rank()
+
+    # Use both the tensor and pipeline MP rank. If using the distributed
+    # optimizer, then the optimizer's path must additionally include the
+    # data parallel rank.
+    common_path_lsit = []
+    for pp_id in range(old_pp_num // mpu.get_pipeline_model_parallel_world_size()):
+        common_path_pp = os.path.join(checkpoints_path, directory,
+                f'mp_rank_{tensor_rank:02d}_{int(pipeline_rank * (old_pp_num // mpu.get_pipeline_model_parallel_world_size()) + pp_id):03d}')
+        
+        for ep_id in range(old_ep_num // mpu.get_expert_model_parallel_world_size()):
+            common_path = common_path_pp + f'_{int(expert_rank * (old_ep_num // mpu.get_expert_model_parallel_world_size()) + ep_id):03d}'
+            
+            common_path_lsit.append(os.path.join(common_path, basename))
+    # if not pipeline_parallel:
+    #     common_path = os.path.join(checkpoints_path, directory,
+    #                         f'mp_rank_{tensor_rank:02d}')
+    # else:
+    #     common_path = os.path.join(checkpoints_path, directory,
+    #             f'mp_rank_{tensor_rank:02d}_{int(pipeline_rank // (mpu.get_pipeline_model_parallel_world_size()//old_pp_num)):03d}')
+
+    # if expert_parallel:
+    #     if old_ep_num is not None:
+    #         common_path = common_path + f'_{int(expert_rank//(mpu.get_expert_model_parallel_world_size()//old_ep_num)):03d}'
+    #     else:
+    #         common_path = common_path + f'_{expert_rank:03d}'
+    # print("### get_checkpoint_name_with_diff_p pp_rank: {}, ep_rank: {}, path: {}\n".format(mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), os.path.join(common_path, basename)))
+    return common_path_lsit
+
+
 def get_distributed_optimizer_checkpoint_name(model_checkpoint_name):
     return os.path.join(os.path.dirname(model_checkpoint_name),
                         "distrib_optim.pt")
@@ -1087,6 +1141,117 @@ def _load_base_checkpoint_with_diff_p(
     return state_dict, checkpoint_name, release, CheckpointType.LEGACY
 
 
+def _load_base_checkpoint_list_with_diff_p(
+    load_dir,
+    args,
+    rank0=False,
+    sharded_state_dict=None,
+    checkpointing_context=None,
+):
+    """ Load the base state_dict from the given directory
+
+    If rank0 is true, just loads rank 0 checkpoint, ignoring arguments.
+    """
+    assert (args.old_pp_num is not None and args.old_pp_num > mpu.get_pipeline_model_parallel_world_size()) or (args.old_ep_num is not None and args.old_ep_num > mpu.get_expert_model_parallel_world_size()), "_load_base_checkpoint_list_with_diff_p only support load checkpoint with different parallel type."
+
+    # Try to load non-persistent checkpoint first
+    non_persistent_global_dir = (
+        args.non_persistent_global_ckpt_dir
+        if args.non_persistent_global_ckpt_dir or load_dir is None
+        else os.path.join(load_dir, _NON_PERSISTENT_CKPT_SUBDIR)
+    )
+    non_persistent_iteration = _get_non_persistent_iteration(
+        non_persistent_global_dir, args, checkpointing_context
+    )
+    iteration, release = -1, False
+    tracker_filename = 'because load directory is not defined'
+    if load_dir is not None:
+        tracker_filename = get_checkpoint_tracker_filename(load_dir)
+        if os.path.isfile(tracker_filename):
+            iteration, release = read_metadata(tracker_filename)
+    if non_persistent_iteration != -1:  # there is a non-persistent checkpoint
+        if non_persistent_iteration >= iteration:
+            return _load_non_persistent_base_checkpoint(
+                non_persistent_global_dir,
+                args,
+                rank0,
+                sharded_state_dict,
+                non_persistent_iteration,
+                checkpointing_context,
+            )
+        else:
+            print_rank_0('WARNING: non-persistent checkpoints are older than persistent checkpoint')
+
+    # Otherwise we are dealing with global checkpoints
+    # If no tracker file, return nothing
+    if iteration == -1:
+        if not rank0:
+            print_rank_0('WARNING: could not find the metadata file {}'.format(tracker_filename))
+            print_rank_0('    will not load any checkpoints and will start from random')
+        # Conditionally exit if checkpoint not found.
+        if args.exit_on_missing_checkpoint:
+            print_rank_0(">> '--exit-on-missing-checkpoint' set ... exiting. <<")
+            if torch.distributed.is_initialized():
+                torch.distributed.barrier()
+            sys.exit()
+
+        return [None], [""], False, None
+
+    # Determine the type of the checkpoint
+    # checkpoint_name = get_checkpoint_name(load_dir, iteration, release, return_base_dir=True)
+    # is_dist_ckpt = dist_checkpointing.check_is_distributed_checkpoint(checkpoint_name)
+    # if not rank0:
+    #     dist_infix = "distributed " if is_dist_ckpt else ""
+    #     if release:
+    #         print_rank_0(f' loading release {dist_infix}checkpoint from {load_dir}')
+    #     else:
+    #         print_rank_0(
+    #             f' loading {dist_infix}checkpoint from {load_dir} at iteration {iteration}'
+    #         )
+
+    # Handle global distributed checkpoint
+    # if is_dist_ckpt:
+    #     return _load_global_dist_base_checkpoint(
+    #         load_dir, args, rank0, sharded_state_dict, iteration, release, checkpointing_context=checkpointing_context
+    #     )
+    # Handle global legacy checkpoint
+    checkpoint_names = get_checkpoint_names_with_diff_p(load_dir, iteration, release, return_base_dir=False, old_pp_num=args.old_pp_num, old_ep_num=args.old_ep_num)
+    print("### rank: {}, pp_rank: {}, ep_rank: {}, checkpoints: {}".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), checkpoint_names))
+    # if rank0:
+    #     checkpoint_name = find_checkpoint_rank_0(load_dir, iteration, release)
+    # else:
+    #     if args.old_pp_num is not None or args.old_ep_num is not None:
+    #         checkpoint_name = get_checkpoint_name_with_diff_p(load_dir, iteration, release, return_base_dir=False, old_pp_num=args.old_pp_num, old_ep_num=args.old_ep_num)
+    #     else:
+    #         checkpoint_name = get_checkpoint_name(load_dir, iteration, release, return_base_dir=False)
+    try:
+        state_dict_list = []
+        for checkpoint_name in checkpoint_names:
+            state_dict = torch.load(checkpoint_name, map_location='cpu')
+            state_dict_list.append(state_dict)
+    # except ModuleNotFoundError:
+    #     from megatron.legacy.fp16_deprecated import loss_scaler
+
+    #     # For backward compatibility.
+    #     if not rank0:
+    #         print_rank_0(' > deserializing using the old code structure ...')
+    #     sys.modules['fp16.loss_scaler'] = sys.modules['megatron.legacy.fp16_deprecated.loss_scaler']
+    #     sys.modules['megatron.fp16.loss_scaler'] = sys.modules[
+    #         'megatron.legacy.fp16_deprecated.loss_scaler'
+    #     ]
+    #     sys.modules['megatron.model'] = sys.modules['megatron.legacy.model']
+    #     state_dict = torch.load(checkpoint_name, map_location='cpu')
+    #     sys.modules.pop('fp16.loss_scaler', None)
+    #     sys.modules.pop('megatron.fp16.loss_scaler', None)
+    #     sys.modules.pop('megatron.model', None)
+    except Exception as e:
+        print('could not load the checkpoint')
+        print(e)
+        sys.exit()
+
+    return state_dict_list, checkpoint_names, release, CheckpointType.LEGACY
+
+
 def load_args_from_checkpoint(
     args, load_arg='load', checkpointing_context=None
 ):
@@ -1322,6 +1487,113 @@ def _convert_to_new_state_dict_with_diff_p(state_dict, new_model):
                 print("### new key not in state_dict: {}\n".format(new_key))
             # new_state_dict[key] = state_dict[key]
             # new_state_dict[new_key] = state_dict[key]
+
+    return new_model_state_dict
+
+
+def _convert_to_new_state_dict_with_diff_p_v2(state_dict_list, new_model):
+    """
+    Convert a dense model's state_dict to a MoE model's state_dict.
+
+    This function takes the state dictionary of a dense model and modifies it to fit the
+    structure required by a Mixture of Experts model. It handles the necessary
+    transformations for weights and biases specific to the MoE architecture.
+
+    Args:
+        state_dict (dict): The dense model's state_dict.
+        moe_model (nn.Module): The MoE model instance from which to get the submodule
+                               and state_dict, must be a model without FP16 and/or
+                               DDP wrapper.
+
+    Returns:
+        dict: The converted MoE model state_dict, ready for use in the MoE architecture.
+    """
+    args = get_args()
+    # mlp = new_model.get_submodule('decoder.layers.0.mlp')
+    pp_multiple_num = args.old_pp_num // mpu.get_pipeline_model_parallel_world_size() if args.old_pp_num is not None else 1
+    pp_rank = mpu.get_pipeline_model_parallel_rank()
+    
+    ep_multiple_num = args.old_ep_num // mpu.get_expert_model_parallel_world_size() if args.old_ep_num is not None else 1
+
+    ep_rank = mpu.get_expert_model_parallel_rank()
+
+    assert pp_multiple_num * ep_multiple_num == len(state_dict_list), "pp, ep not match: {}".format(state_dict_list)
+
+    # print("### ep size: {}, ep rank: {}, ep group: {}, rank: {}\n".format(mpu.get_expert_model_parallel_world_size(), mpu.get_expert_model_parallel_rank(), torch.distributed.get_process_group_ranks(mpu.get_expert_model_parallel_group()), torch.distributed.get_rank()))
+
+    new_model_state_dict = new_model.state_dict().copy()
+    layer_num_pattern = re.compile(r'layers\.(\d+)')
+    exp1_weight_pattern = re.compile(r'linear_fc1.weight(\d+)$')
+    exp2_weight_pattern = re.compile(r'linear_fc2.weight(\d+)$')
+    for pp_id in range(pp_multiple_num):
+        for ep_id in range(ep_multiple_num):
+            state_dict = state_dict_list[pp_id * pp_multiple_num + ep_id]["model"]
+
+            for key in new_model.state_dict():
+                # if key in new_state_dict:
+                    # print("### rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+                if "decoder.layers" in key:
+                    match = layer_num_pattern.search(key)
+                    original_layer_num = int(match.group(1))
+                    multiple = original_layer_num // 4 # old layer num per pp rank 
+                    if multiple != pp_id:
+                        continue
+
+                    new_layer_num = original_layer_num % 4 # old layer num per pp rank 
+                    new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
+
+
+                    if "mlp.experts." in key:
+                        if "linear_fc1" in key and "_extra_state" not in key:
+                            match = exp1_weight_pattern.search(new_key)
+                            # exp_weight_pattern = exp1_weight_pattern
+                        elif "linear_fc2" in key and "_extra_state" not in key:
+                            match = exp2_weight_pattern.search(new_key)
+                            # exp_weight_pattern = exp2_weight_pattern
+                        else:
+                            # print("### rank: {}, key without exp numb: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), new_key))
+                            new_model_state_dict[key] = state_dict[new_key]
+                            continue 
+                        # print("### rank: {}, key: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), key))
+                        # print("### rank: {}, new key: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), new_key))
+                        original_weight_num = int(match.group(1))
+                        ep_multiple = original_weight_num // 4 # old exp num per pp rank
+                        if ep_multiple != ep_id:
+                            continue
+                        new_exp_num = original_weight_num % 4
+                        if "linear_fc1" in key and "_extra_state" not in key:
+                            new_key = exp1_weight_pattern.sub(f'linear_fc1.weight{new_exp_num}', new_key)
+                            # exp_weight_pattern = exp1_weight_pattern
+                        elif "linear_fc2" in key and "_extra_state" not in key:
+                            new_key = exp2_weight_pattern.sub(f'linear_fc2.weight{new_exp_num}', new_key)
+                        
+                        else:
+                            # print("### rank: {}, key without exp numb: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), new_key))
+                            new_model_state_dict[key] = state_dict[new_key]
+                            continue 
+                    
+                    if new_key in state_dict:
+                        new_model_state_dict[key] = state_dict[new_key]
+                    else:
+                        print("### rank{}, pp_id: {}, ep_id: {}, pp_rank: {}, ep_rank: {}, new key not in state_dict: {}\n".format(torch.distributed.get_rank(),
+                                                                                                                                   pp_id,
+                                                                                                                                   ep_id,
+                                                                                                                                   pp_rank,
+                                                                                                                                   ep_rank,
+                                                                                                                                   new_key))
+
+                else:
+                    # print("### no layers rank: {}, key: {}\n".format(torch.distributed.get_rank(), key))
+                    new_key = key
+                    if new_key in state_dict:
+                        new_model_state_dict[key] = state_dict[new_key]
+                    else:
+                        if (pp_rank == 0 and pp_id == 0) or (pp_rank == 7 and pp_id == 1):
+                            print("### first stage, last stage new key not in state_dict: {}\n".format(new_key))
+                        else:
+                            print("### can be ignored new key not in state_dict: {}\n".format(new_key))
+
+
 
     return new_model_state_dict
 
@@ -1596,11 +1868,20 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
 
             # When "--fp8-param-gather" is disabled, this function doesn't modify anything.
             fix_fp8_params_lose_precision_when_loading_dist_ckpt(load_kwargs['sharded_state_dict'])
-    if (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() != args.old_pp_num) or (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() != args.old_ep_num):
+    elif (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() >= args.old_pp_num) or (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() >= args.old_ep_num):
         state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint_with_diff_p(
             load_dir, args, rank0=False, checkpointing_context=checkpointing_context,
             **load_kwargs
         )
+        # print("### rank: {}, origin loading state_dict model: {}\n".format(torch.distributed.get_rank(), state_dict['model']))
+    elif (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() < args.old_pp_num) or (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() < args.old_ep_num):
+        print("### args.old_pp_num: {}, args.old_ep_num: {}\n".format(args.old_pp_num, args.old_ep_num))
+        state_dict_list, checkpoint_names, release, ckpt_type = _load_base_checkpoint_list_with_diff_p(
+            load_dir, args, rank0=False, checkpointing_context=checkpointing_context,
+            **load_kwargs
+        )
+        state_dict = state_dict_list[0]
+        checkpoint_name = checkpoint_names[0]
         # print("### rank: {}, origin loading state_dict model: {}\n".format(torch.distributed.get_rank(), state_dict['model']))
     else:
         state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint(
@@ -1637,7 +1918,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
     assert args.consumed_train_samples == 0
     assert args.skipped_train_samples == 0
     assert args.consumed_valid_samples == 0
-    if 'args' in state_dict and not args.finetune and not args.jamba_use_upcycling:
+    if 'args' in state_dict and not args.finetune and not args.jamba_use_upcycling and not args.jamba_parallel_scaling:
         checkpoint_args = state_dict['args']
         check_checkpoint_args(checkpoint_args)
         args.consumed_train_samples = getattr(checkpoint_args,
@@ -1657,7 +1938,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
     if not skip_load_to_model_and_opt:
         
         if len(model) == 1:
-            if (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() != args.old_pp_num) or (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() != args.old_ep_num):
+            if (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() >= args.old_pp_num) or (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() >= args.old_ep_num):
                 # for key in state_dict['model']:
                 #     if isinstance(state_dict['model'][key], torch.Tensor):
                         # print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin old model state_dict k: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, state_dict['model'][key].shape, state_dict['model'][key]))
@@ -1679,7 +1960,11 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
                 # for key in new_state_after:
                 #     if isinstance(new_state_after[key], torch.Tensor):
                 #         print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin new model state_dict k after: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, new_state_after[key].shape, new_state_after[key]))
-                
+            elif (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() < args.old_pp_num) or (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() < args.old_ep_num):
+                new_state_dict = {}
+                new_state_dict['model'] = _convert_to_new_state_dict_with_diff_p_v2(state_dict_list, model[0])
+                model[0].load_state_dict(new_state_dict['model'], strict=strict)
+                new_state_after = model[0].state_dict()
             else:
                 if args.local2te:
                     state_dict['model'] = _convert_to_new_state_dict_local2te(state_dict['model'], model[0])

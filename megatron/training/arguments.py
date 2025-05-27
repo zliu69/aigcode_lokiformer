@@ -414,7 +414,7 @@ def validate_args(args, defaults={}):
                     num_layers -= args.decoder_last_pipeline_num_layers
                     transformer_pipeline_model_parallel_size -= 1
                 assert num_layers % transformer_pipeline_model_parallel_size == 0, \
-                    'Number of layers should be divisible by the pipeline-model-parallel size'
+                    'Number of layers should be divisible by the pipeline-model-parallel size, num_layers: {}, transformer_pipeline_model_parallel_size: {}'.format(num_layers, transformer_pipeline_model_parallel_size)
                 
 
     print("Virtual model parallel size ", args.virtual_pipeline_model_parallel_size)
@@ -836,6 +836,15 @@ def validate_args(args, defaults={}):
         if not args.no_load_rng:
             args.no_load_rng = True
             print('Warning: disabling --no-load-rng for upcycling.')
+
+    if args.jamba_parallel_scaling:
+        assert args.save is not None, "When using parallel scaling, the --save option must be specified."
+        if not args.no_load_optim:
+            args.no_load_optim = True
+            print('Warning: disabling --no-load-optim for parallel scaling.')
+        if not args.no_load_rng:
+            args.no_load_rng = True
+            print('Warning: disabling --no-load-rng for parallel scaling.')
 
     # Optimizer CPU offload check
     if args.optimizer_cpu_offload:
@@ -2360,7 +2369,9 @@ def _add_moe_args(parser):
     
     group.add_argument('--jamba-use-upcycling', action='store_true',
                        help='Load a checkpoint of a jamba model, convert it into an deeper or wider jamba model, and save the converted model to the path specified by --save. ')
-
+    group.add_argument('--jamba-parallel-scaling', action='store_true',
+                       help='Load a checkpoint of a jamba model, convert it into a different parallel jamba model, and save the converted model to the path specified by --save. ')
+    
     # Conv att
     group.add_argument('--input-conv-freq', type=int, default=None,
                        help='Frequency of 1d convolution to use on input.')

@@ -43,9 +43,9 @@ def generate_and_post_process(model,
             that 1) different data parallel model replicas are provided different prompts and
             2) outputs from the different model replicas are gathered.
     """
-
+    # print("### prompts: {}\n".format(prompts))
     # Main inference.
-    tokens, lengths, output_log_probs, logprobs_topk = generate(
+    tokens, lengths, output_log_probs, logprobs_topk, ppl_mean = generate(
         model,
         forward_step=forward_step,
         prompts=prompts,
@@ -77,10 +77,10 @@ def generate_and_post_process(model,
         if return_topk_logprobs > 0:
             assert tokens_to_generate == 0
             return prompts_plus_generations, prompts_plus_generations_segments, \
-            output_log_probs, tokens, logprobs_topk
+            output_log_probs, tokens, logprobs_topk, ppl_mean
         else:
             return prompts_plus_generations, prompts_plus_generations_segments, \
-            output_log_probs, tokens
+            output_log_probs, tokens, ppl_mean
 
     return None
 
@@ -149,14 +149,17 @@ def generate(model,
     context_tokens_tensor, context_length_tensor = tokenize_prompts(
         prompts=prompts, tokens_to_generate=tokens_to_generate, add_BOS=add_BOS,
         data_parallel=data_parallel)
-
+    # if mpu.is_pipeline_first_stage():
+    #     print("### context_tokens_tensor pp first stage: {}, rank: {}\n".format(context_tokens_tensor, torch.distributed.get_rank()))
+    # else:
+    #     print("### context_tokens_tensor pp other stage: {}, rank: {}\n".format(context_tokens_tensor, torch.distributed.get_rank()))
     if tokens_to_generate == 0:
         return score_and_return_on_first_stage(
             model, context_tokens_tensor, context_length_tensor)
 
     # Main inference function.
     # Note that the outputs are available on the first stage.
-    return generate_tokens_probs_and_return_on_first_stage(
+    tokens, lengths, output_log_probs, logprobs_topk = generate_tokens_probs_and_return_on_first_stage(
         model, forward_step, context_tokens_tensor, context_length_tensor,
         return_output_log_probs=return_output_log_probs,
         top_k=top_k_sampling,
@@ -168,6 +171,7 @@ def generate(model,
         stop_on_double_eol=stop_on_double_eol,
         stop_on_eol=stop_on_eol,
         prevent_newline_after_colon=prevent_newline_after_colon)
+    return tokens, lengths, output_log_probs, logprobs_topk, None
 
 def beam_search_and_post_process(model,
                                  forward_step=ForwardStep,

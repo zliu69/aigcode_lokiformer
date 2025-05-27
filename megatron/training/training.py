@@ -792,7 +792,57 @@ def setup_model_and_optimizer(model_provider_func,
             optimizer.reload_model_params()
         print_rank_0(f'Upcycled checkpoint saved to {args.save}')
 
-    if (args.load is not None or args.pretrained_checkpoint is not None) and not args.moe_use_upcycling and not args.jamba_use_upcycling:
+    if args.jamba_parallel_scaling:
+        torch.distributed.barrier()
+        assert not checkpoint_exists(
+            args.save
+        ), ("The upcycling destination directory already exists. "
+            "Please check if --jamba-use-upcycling is mistakenly enabled. "
+            "Upcycling should only be set for the first run when converting the dense model. "
+            "All subsequent runs should remove this flag. ")
+        # transformer_impl = args.transformer_impl
+        # num_layers = args.num_layers
+        # encoder_num_layers = args.encoder_num_layers
+        # decoder_num_layers = args.decoder_num_layers
+        # decoder_first_pipeline_num_layers = args.decoder_first_pipeline_num_layers 
+        # decoder_last_pipeline_num_layers = args.decoder_last_pipeline_num_layers 
+        # args.decoder_first_pipeline_num_layers = args.old_decoder_first_pipeline_num_layers
+        # args.decoder_last_pipeline_num_layers = args.old_decoder_last_pipeline_num_layers
+        # args.encoder_num_layers = args.old_encoder_num_layers
+        # args.decoder_num_layers = args.old_decoder_num_layers
+        # args.num_layers = args.old_num_layers
+        # if args.local2te:
+        #     args.transformer_impl = "local"
+        # # expert_model_parallel_size = args.expert_model_parallel_size
+        # # args.expert_model_parallel_size = 1
+        # old_jamba_model_for_upcycling = get_model(model_provider_func, model_type)
+        # args.num_experts = num_experts
+        # args.expert_model_parallel_size = expert_model_parallel_size
+        # args.transformer_impl = transformer_impl
+        # args.num_layers = num_layers
+        # args.encoder_num_layers = encoder_num_layers
+        # args.decoder_num_layers = decoder_num_layers
+        # args.decoder_first_pipeline_num_layers = decoder_first_pipeline_num_layers
+        # args.decoder_last_pipeline_num_layers = decoder_last_pipeline_num_layers
+        # _, args.num_floating_point_operations_so_far = upcycling_utils.load_and_upcycle_model_jamba(
+        #     load_checkpoint,
+        #     unwrapped_model,
+        #     old_jamba_model_for_upcycling,
+        #     load_kwargs = {'model': old_jamba_model_for_upcycling, 'optimizer': None, 'opt_param_scheduler': None},
+        #     version=0 if (args.old_pp_num is not None or args.old_ep_num is not None) else 1
+        # )
+        print("### using jamba_parallel_scaling")
+        args.iteration, args.num_floating_point_operations_so_far = load_checkpoint(model, optimizer=None, opt_param_scheduler=None,)
+        args.iteration = 0
+        save_checkpoint(args.iteration, model, None, None, 0)
+        torch.distributed.barrier()
+        # del old_jamba_model_for_upcycling
+        if (args.fp16 or args.bf16) and optimizer is not None:
+            optimizer.reload_model_params()
+        print_rank_0(f'Upcycled checkpoint saved to {args.save}')
+
+
+    if (args.load is not None or args.pretrained_checkpoint is not None) and not args.moe_use_upcycling and not args.jamba_use_upcycling and not args.jamba_parallel_scaling:
         one_logger and one_logger.log_metrics({
             'load_checkpoint_start_time': one_logger_utils.get_timestamp_in_ms()
         })

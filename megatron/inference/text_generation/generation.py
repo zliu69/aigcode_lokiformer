@@ -16,6 +16,9 @@ from .communication import (
 from .forward_step import ForwardStep
 from .sampling import sample
 from .beam_utils import BeamHypotheses
+from .tokenization import (
+    tokenize_prompts,
+    detokenize_generations)
 
 MAX_TOPK_LOGPROBS = 5
 NO_TOPK_LOGPROBS = None
@@ -60,6 +63,7 @@ def score_and_return_on_first_stage(model, tokens: torch.Tensor, lengths: torch.
     # Log probability of the sequence (prompt + generated tokens).
     output_log_probs = None
     output_topk_log_probs, output_topk_log_indices = None, None
+    ppl_mean = None
     output_log_probs_size = (batch_size, max_prompt_length - 1)
     output_topk_log_probs_size = (batch_size, max_prompt_length, MAX_TOPK_LOGPROBS)
 
@@ -80,22 +84,41 @@ def score_and_return_on_first_stage(model, tokens: torch.Tensor, lengths: torch.
     # =============
     with torch.no_grad():
         attention_mask, position_ids = _build_attention_mask_and_position_ids(tokens)
-
+        # print("### tokens input size: {}\n".format(tokens.size()))
         # logits will be meanigful only in the last pipeline stage.
         logits = forward_step(tokens, position_ids, attention_mask)
-
+        
         if mpu.is_pipeline_last_stage():
             # Always the last stage should have an output.
             assert logits is not None
+            # sample_tokens = torch.argmax(logits, dim=-1)
+            # sample_tokens_res, prompts_plus_generations, prompts_plus_generations_segments = detokenize_generations(sample_tokens, lengths, True)
+            # print("### token res rank {}, sample_tokens_res: {}, prompts_plus_generations: {}, prompts_plus_generations_segments: {}\n".format(torch.distributed.get_rank(), sample_tokens_res, prompts_plus_generations, prompts_plus_generations_segments))
+            # print("### logits size: {}\n".format(logits.size()))
             log_probs = F.log_softmax(logits, dim=2).to(dtype=output_topk_log_probs.dtype)
-
+            # print("### log_probs size: {}\n".format(log_probs.size()))
             # Pick the tokens that we need to get the log
             # probabilities for. Note that next input token is
             # the token which we selected in the current logits,
             # so shift by 1.
             indices = torch.unsqueeze(tokens[:, 1:], 2)
+            # print("### indices size: {}\n".format(indices.size()))
             output_log_probs = torch.gather(log_probs, 2, indices).squeeze(2)
+            # print("### output_log_probs size: {}\n".format(output_log_probs.size()))
             torch.topk(log_probs, MAX_TOPK_LOGPROBS, dim=2, out=(output_topk_log_probs, output_topk_log_indices))
+
+            # Calculate perplexity for the last two tokens
+            last_two_log_probs = output_log_probs[:, -2:-1]
+            ppl_mean = torch.exp(-last_two_log_probs).mean()
+            # print("### ppl_mean: {}".format(ppl_mean))
+            # ppl_mean = torch.zeros(batch_size, dtype=torch.float32, device=torch.cuda.current_device())
+            # for i in range(batch_size):
+            #     seq_length = lengths[i].item()
+            #     if seq_length > 2:  # Ensure there are at least two tokens
+            #         last_two_log_probs = output_log_probs[i, seq_length - 3:seq_length-2]
+            #         last_two_ppls = torch.exp(-last_two_log_probs)
+            #         ppl_mean[i] = last_two_ppls.mean()
+                    
 
     # ======================================
     # Broadcast to the first pipeline stage.
@@ -109,9 +132,14 @@ def score_and_return_on_first_stage(model, tokens: torch.Tensor, lengths: torch.
     output_log_probs = broadcast_from_last_to_first_pipeline_stage(
         output_log_probs_size, torch.float32, output_log_probs
     )
+    ppl_mean = broadcast_from_last_to_first_pipeline_stage(
+        (batch_size,), torch.float32, ppl_mean
+    )
 
     logprobs_topk = torch.return_types.topk((output_topk_log_probs, output_topk_log_indices))
-    return tokens, lengths, output_log_probs, logprobs_topk
+    # if mpu.is_pipeline_first_stage:
+    #     print("### score_and_return_on_first_stage Output rank: {}, tokens: {}, lengths: {}, output_log_probs: {}, logprobs_topk: {}, ppl_mean: {}".format(torch.distributed.get_rank(), tokens, lengths, output_log_probs, logprobs_topk, ppl_mean))
+    return tokens, lengths, output_log_probs, logprobs_topk, ppl_mean
 
 def generate_tokens_probs_and_return_on_first_stage(
         model, forward_step, tokens, lengths,

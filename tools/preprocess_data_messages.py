@@ -94,8 +94,8 @@ class Encoder(object):
                 if "source" in data and "identity" in data["source"]:
                     return {}, {}, 0
                 if isinstance(session[0], dict) and "role" in session[0] and "content" in session[0]:
-                    # sentence = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n"
-                    sentence = ""
+                    sentence = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n"
+                    # sentence = ""
                     for turn in session:
                         sentence = sentence + "<|im_start|>{}\n{}<|im_end|>\n".format(turn["role"], turn["content"])
                         # sentence = sentence + "<|im_start|>{}\n{}<|im_end|>\n".format(turn["response"])

@@ -274,6 +274,7 @@ def main():
     # input_files = glob.glob(os.path.join(args.input, "*.json")) + glob.glob(os.path.join(args.input, "*.jsonl"))
     # Get all .json and .jsonl files in the input directory and its subdirectories
     input_files = glob.glob(os.path.join(args.input, "**/*.json"), recursive=True) + glob.glob(os.path.join(args.input, "**/*.jsonl"), recursive=True)
+    print("input files : {}\n".format(input_files))
     in_ss_out_names = []
     for idx, input_file in enumerate(input_files):
         file_name, extension = os.path.splitext(input_file)

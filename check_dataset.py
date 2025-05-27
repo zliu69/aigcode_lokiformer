@@ -27,6 +27,8 @@ while inp != 'q':
         print('*'*50 + f' token_ids:')
         print(token_ids)
         print("len: {}\n".format(len(token_ids)))
+        print("first 100 token: {}\n".format(token_ids[:100]))
+        print("last 10 token: {}\n".format(token_ids[-10:]))
     
     print('*'*50 + f' decoding contents:')
     print(tokenizer.decode(token_ids, skip_special_tokens=False))

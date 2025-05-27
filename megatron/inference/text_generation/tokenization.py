@@ -44,7 +44,7 @@ def detokenize_generations(tokens_gpu_tensor,
                     words.append(word)
 
             prompts_plus_generations_segments.append(words)
-
+    # print("### detokenize_generations tokens: {}, prompts_plus_generations: {}, prompts_plus_generations_segments: {}\n".format(tokens, prompts_plus_generations, prompts_plus_generations_segments))
     return tokens, prompts_plus_generations, prompts_plus_generations_segments
 
 
@@ -65,6 +65,7 @@ def tokenize_prompts(prompts=None, tokens_to_generate=None,
     src_rank = torch.distributed.get_rank()
     if data_parallel:
         src_rank = parallel_state.get_data_parallel_src_rank()
+        # print("### tokenizer_prompts src rank: {}, rank: {}\n".format(src_rank, torch.distributed.get_rank()))
 
     if src_rank == rank:
         assert prompts is not None
@@ -87,7 +88,7 @@ def tokenize_prompts(prompts=None, tokens_to_generate=None,
     prompts_length_cuda_long_tensor = broadcast_tensor(
         sizes[0], torch.int64, tensor=prompts_length_cuda_long_tensor,
         rank=rank, data_parallel=data_parallel)
-
+    # print("### tokenizer_prompts rank: {} res : {}, {}".format(torch.distributed.get_rank(), prompts_tokens_cuda_long_tensor, prompts_length_cuda_long_tensor))
     return prompts_tokens_cuda_long_tensor, prompts_length_cuda_long_tensor
 
 
