@@ -90,13 +90,13 @@ case "${MODEL_SCALE}" in
         ;;
     "60b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        EXPERT_MODEL_PARALLEL_SIZE=2
-        PIPELINE_MODEL_PARALLEL_SIZE=4
+        EXPERT_MODEL_PARALLEL_SIZE=1
+        PIPELINE_MODEL_PARALLEL_SIZE=8
         NUM_LAYERS=30
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=16
+        GLOBAL_BATCH_SIZE=4
         ;;
     *)
         echo "Invalid version specified"
@@ -106,50 +106,31 @@ esac
 
 
 # DATA_DIR="/sharedata/sy/data/matrix-206b/"
-DATA_PATH="
-/sharedata/zimoliu/scripts/data_process/res_stage_annealing/ChineseWebText2-0.9_0.25_0
-/sharedata/zimoliu/scripts/data_process/res_stage_annealing/PreSelect-100B_0.5_0
-/sharedata/zimoliu/scripts/data_process/res_stage_annealing/Retrieve-Pile_0.5_0
-/sharedata/zimoliu/scripts/data_process/res_stage_annealing/fineweb-edu-chinese-V2.1-4-5_1.0_0
-/sharedata/zimoliu/scripts/data_process/res_stage_annealing/instruction_and_math_0523_1.0_0
-/sharedata/zimoliu/scripts/data_process/res_stage_annealing/opencoder-fineweb-code-corpus_0.2_0
-/sharedata/zimoliu/scripts/data_process/res_stage_annealing/opencoder_annealing_corpus_1.0_0
-"
+# DATA_PATH="
+# /sharedata/zimoliu/scripts/data_process/validation_dataset_res/FineFineWeb_1.0_0
+# "
+# /sharedata/zimoliu/scripts/data_process/validation_dataset_res/openwebmath_1.0_0
+# /sharedata/zimoliu/scripts/data_process/validation_dataset_res/opencoder_1.0_0
 # /sharedata/zimoliu/scripts/data_process/validation_dataset_res/FineFineWeb_1.0_0
 # /sharedata/zimoliu/scripts/data_process/validation_dataset_res/fineweb-edu-chinese-V2.1_1.0_0
-
-
-# /sharedata/zimoliu/scripts/data_process/res_stage3/wikimedia-wikipedia-wiki_zh_1.0_0
-# /sharedata/zimoliu/data/megatron-format-dataset/math/GSM8K_zh/GSM8K_zh_text_document
-# /sharedata/zimoliu/data/megatron-format-dataset/math/MATH-Hard/MATH-Hard_text_document
-# /sharedata/zimoliu/data/megatron-format-dataset/math/MetaMathQA-40K/MetaMathQA-40K_text_document
-# /sharedata/zimoliu/scripts/data_process/res_stage3/AutoMathText_1.0_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/CNNovel125K_0.2_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_1
-# /sharedata/zimoliu/scripts/data_process/res_stage3/ChineseWebText2_0.75_2
-# /sharedata/zimoliu/data/megatron-format-dataset/math/MetaMathQA_GSM8K_zh/MetaMathQA_GSM8K_zh_text_document
-# /sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-100k-en-zh-mix/orca-math-word-problems-100k-en-zh-mix_text_document
-# /sharedata/zimoliu/data/megatron-format-dataset/math/orca-math-word-problems-200k/orca-math-word-problems-200k_text_document
-# /sharedata/zimoliu/scripts/data_process/res_stage3/DCLM-pro_0.4_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/DCLM-pro_0.4_1
-# /sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2-Pro-200K-Chinese/Magpie-Qwen2-Pro-200K-Chinese_text_document
-# /sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Coder-Pro-300K-v0.1/Magpie-Qwen2.5-Coder-Pro-300K-v0.1_text_document
-# /sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Math-Pro-300K-v0.1/Magpie-Qwen2.5-Math-Pro-300K-v0.1_text_document
-# /sharedata/zimoliu/data/megatron-format-dataset/instruction/Magpie-Qwen2.5-Pro-300K-Filtered/Magpie-Qwen2.5-Pro-300K-Filtered_text_document
-# /sharedata/zimoliu/scripts/data_process/res_stage3/FineFineWeb_0.05_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/FineFineWeb_0.05_1
-# /sharedata/zimoliu/scripts/data_process/res_stage3/Retrieve-Pile_0.5_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/TxT360_0.5_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/finemath_1.0_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/fineweb-edu-chinese-V2.1_1.0_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/open-web-math-pro_1.0_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/open-web-math_1.0_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/opencoder-fineweb-math-corpus_1.0_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_0
-# /sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_1
-# /sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_2
-# /sharedata/zimoliu/scripts/data_process/res_stage3/opencoder_0.7_3
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_1
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_2
+# /sharedata/zimoliu/scripts/data_process/res_stage2/FineFineWeb_0.1_3
+# /sharedata/zimoliu/scripts/data_process/res_stage2/TxT360_0.5_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/PreSelect-100B_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_2
+# /sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_1
+# /sharedata/zimoliu/scripts/data_process/res_stage2/fineweb-edu-chinese-V2.1_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/ChineseWebText2_0.25_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/finemath_1.0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/opencoder-fineweb-math-corpus_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/AutoMathText_1.0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/open-web-math_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/open-web-math-pro_1.0_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/starcoderdata_0.5_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/opencoder_0.3_0
+# /sharedata/zimoliu/scripts/data_process/res_stage2/opencoder_0.3_1
 # VOCAB_FILE="/cpfs01/shared/public/sy/model/gpt2/vocab.json"
 # MERGE_FILE="/cpfs01/shared/public/sy/model/gpt2/merges.txt"
 # TOKENIZER_PATH="/sharedata/sy/model/map_neo_7b"
@@ -160,12 +141,12 @@ export NCCL_IB_TIMEOUT=19
 export NCCL_IB_QPS_PER_CONNECTION=8
 export NCCL_SOCKET_NTHREADS=8
 export NCCL_IB_SL=1
-export NCCL_IB_DISABLE=1
+# export NCCL_IB_DISABLE=0
 # export NCCL_DEBUG=INFO
 # export NCCL_SOCKET_IFNAME=eth0
 # export NCCL_IB_HCA=mlx5_0:1,mlx5_1:1,mlx5_2:1,mlx5_3:1,mlx5_6:1,mlx5_7:1
-# # ,mlx5_8:1
-# # export NCCL_DEBUG_SUBSYS=INIT,ENV,GRAPH
+# ,mlx5_8:1
+# export NCCL_DEBUG_SUBSYS=INIT,ENV,GRAPH
 # export NCCL_IB_GID_INDEX=3
 # export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # export NCCL_BLOCKING_WAIT=1
@@ -180,8 +161,8 @@ export NCCL_IB_DISABLE=1
 # export WORLD_SIZE=$(($GPUS_PER_NODE*$NUM_NODES))
 # 从环境变量中读取值
 GPUS_PER_NODE=${GPUS_PER_NODE:-8}
-# MASTER_ADDR=${MASTER_ADDR:-"localhost"}
-MASTER_IP=${MASTER_IP:-"localhost"}
+MASTER_ADDR=${MASTER_ADDR:-"localhost"}
+# MASTER_IP=${MASTER_IP:-"localhost"}
 MASTER_PORT=${MASTER_PORT:-6000}
 NUM_NODES=${NUM_NODES:-1}
 NODE_RANK=${NODE_RANK:-0}
@@ -189,13 +170,13 @@ WORLD_SIZE=$(($GPUS_PER_NODE*$NUM_NODES))
 
 # 打印环境变量的值
 echo "GPUS_PER_NODE: $GPUS_PER_NODE"
-echo "MASTER_IP: $MASTER_IP"
+echo "MASTER_ADDR: $MASTER_ADDR"
 echo "MASTER_PORT: $MASTER_PORT"
 echo "NUM_NODES: $NUM_NODES"
 echo "NODE_RANK: $NODE_RANK"
 echo "WORLD_SIZE: $WORLD_SIZE"
 
-export MASTER_ADDR=$MASTER_IP
+export MASTER_ADDR=$MASTER_ADDR
 export MASTER_PORT=6000
 export NODE_RANK=$NODE_RANK
 export NNODES=$NUM_NODES
@@ -203,35 +184,30 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_fp8_e4m3_tev21_official_mbs2_1node_gpu8_pp4_ep2_v1"
-GROUP_NAME="jamba_fp8_stage_annealing"
+EXP_NAME="jamba_60B_annealing_1node_pp4_ep2_ckpt0"
+GROUP_NAME="jamba_res_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
 # CHECKPOINT_DIR="./checkpoints/${EXP_NAME}"
 CHECKPOINT_SAVE_DIR="./checkpoints/${EXP_NAME}"
-# CHECKPOINT_LOAD_DIR="./checkpoints/jamba_60B_fp8_e4m3_tev21_official_mbs8_gpu256_continue_from_te_ckpt22000_v8"
-# "./checkpoints/${EXP_NAME}"
+CHECKPOINT_LOAD_DIR="./checkpoints/jamba_60B_te_1node_pp8_ep1_official_ckpt0"
 DATACACHE_DIR="./data-cache/${EXP_NAME}"
 TENSORBOARD_DIR="./tensorboard/${EXP_NAME}"
 WANDB_DIR="./wandb/${EXP_NAME}"
 
-mkdir -p ${CHECKPOINT_SAVE_DIR}
-mkdir -p ${DATACACHE_DIR}
-mkdir -p ${TENSORBOARD_DIR}
-mkdir -p ${WANDB_DIR}
+# mkdir -p ${CHECKPOINT_SAVE_DIR}
+# mkdir -p ${DATACACHE_DIR}
+# mkdir -p ${TENSORBOARD_DIR}
+# mkdir -p ${WANDB_DIR}
 # export TRITON_CACHE_DIR="./triton-cache/"
 # export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 
 SEQ_LEN=4096
-TRAIN_SAMPLES=20480000  # 200b tokens
-LR_WARMUP_SAMPLES=204800
-LR_DECAY_SAMPLES=20275200  # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
-# LR_DECAY_SAMPLES=409497600
-# LR_WARMUP_SAMPLES=102400
-# # LR_DECAY_SAMPLES=409574400 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
-# LR_DECAY_SAMPLES=409497600 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+TRAIN_SAMPLES=409600000  # 1600b tokens
+LR_WARMUP_SAMPLES=102400
+LR_DECAY_SAMPLES=409574400 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
 
 
 
@@ -273,9 +249,9 @@ GPT_MODEL_ARGS=(
     # --no-gradient-accumulation-fusion
 
 
-    --use-precision-aware-optimizer
-    --exp-avg-dtype fp16
-    --exp-avg-sq-dtype fp16
+    # --use-precision-aware-optimizer
+    # --exp-avg-dtype fp16
+    # --exp-avg-sq-dtype fp16
     # --use-bf16mv-optimizer
     # --main-grads-dtype bf16
 
@@ -304,14 +280,19 @@ GPT_MODEL_ARGS=(
     --knowledge-block-heads-num 32
     --knowledge-block-heads-dim 128
     
-    --seed 3147
+    --seed 42
     # --no-rope-fusion
 
     --use-mcore-models
     --no-create-attention-mask-in-dataloader
 
-    --decoder-last-pipeline-num-layers 6
-    
+    --decoder-last-pipeline-num-layers 2
+
+    --load $CHECKPOINT_LOAD_DIR 
+
+    --skip-train
+    --no-load-optim
+    --no-load-rng
 )
 
 MOE_ARGS=(
@@ -332,9 +313,8 @@ MOE_ARGS=(
     --input-conv-freq 4
     # --input-conv-start-layer-idx 5
     --conv-attention-kernel-size 4
-    --moe-router-dtype fp32
 
-    --moe-layer-recompute
+    # --moe-layer-recompute
 
     # --moe-shared-expert-intermediate-size 8192
     # --moe-shared-expert-overlap
@@ -373,28 +353,27 @@ TRAINING_ARGS=(
     # --global-batch-size 32
     # --global-batch-size 256
     # --rampup-batch-size 16 16 5859375 
-    # --train-iters 100 
-    --train-samples $TRAIN_SAMPLES
-    --lr-warmup-samples $LR_WARMUP_SAMPLES
-    --lr-decay-samples $LR_DECAY_SAMPLES
-    --weight-decay 0.1 
-    # --optimizer muon
-    --adam-beta1 0.9 
-    --adam-beta2 0.95 
-    --init-method-std 0.006 
-    --clip-grad 1.0 
+    --train-iters 100 
+    # --train-samples $TRAIN_SAMPLES
+    # --lr-warmup-samples $LR_WARMUP_SAMPLES
+    # --lr-decay-samples $LR_DECAY_SAMPLES
+    # --weight-decay 0.1 
+    # --adam-beta1 0.9 
+    # --adam-beta2 0.95 
+    # --init-method-std 0.006 
+    # --clip-grad 1.0 
     --bf16
     # --fp8-format e4m3
     # --fp8-format hybrid
-    --lr 1.72e-4
-    --lr-decay-style linear 
-    --min-lr 0.72e-4
+    # --lr 2.4e-4
+    # --lr-decay-style cosine 
+    # --min-lr 1.8e-4
     --distributed-backend nccl
     # --recompute-activations
 
-    --recompute-granularity full
-    --recompute-method uniform
-    --recompute-num-layers 1
+    # --recompute-granularity full
+    # --recompute-method uniform
+    # --recompute-num-layers 1
 
     # --distribute-saved-activations
    
@@ -408,10 +387,10 @@ TRAINING_ARGS=(
 
     # --account-for-embedding-in-pipeline-split
     # --account-for-loss-in-pipeline-split
-    # --skip-train
+    --skip-train
     --no-load-optim
     --no-load-rng
-    # --override-opt_param-scheduler
+
 )
 
 MODEL_PARALLEL_ARGS=(
@@ -437,35 +416,34 @@ DATA_ARGS=(
     --data-cache-path $DATACACHE_DIR
     # --vocab-file $VOCAB_FILE 
     # --merge-file $MERGE_FILE 
-    --split 99,1,0
-    # --split 0,1,0
+    # --split 99,1,0
+    --split 0,1,0
     --dataloader-type cyclic
 )
 
 EVAL_AND_LOGGING_ARGS=(
-    --log-interval 1
-    --save-interval 50000
-    --eval-interval 250
-    --save $CHECKPOINT_SAVE_DIR 
-    # --load $CHECKPOINT_LOAD_DIR 
-    --eval-iters 32
-    # --eval-and-save-only
+    # --log-interval 1
+    # --save-interval 500000
+    # --eval-interval 1
+    # --save $CHECKPOINT_SAVE_DIR 
+    
+    # --eval-iters 128
     ### tensorboard & wandb
-    --tensorboard-dir $TENSORBOARD_DIR 
-    --log-timers-to-tensorboard
+    # --tensorboard-dir $TENSORBOARD_DIR 
+    # --log-timers-to-tensorboard
     # --timing-log-level 2
-    --log-throughput
-    --log-params-norm
-    --wandb-project $PROJECT_DIR
-    --wandb-exp-name $EXP_NAME
-    --wandb-entity liuzimo22
-    --wandb-group $GROUP_NAME
-    --wandb-save-dir $WANDB_DIR
+    # --log-throughput
+    # --log-params-norm
+    # --wandb-project $PROJECT_DIR
+    # --wandb-exp-name $EXP_NAME
+    # --wandb-entity liuzimo22
+    # --wandb-group $GROUP_NAME
+    # --wandb-save-dir $WANDB_DIR
 )
 
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"  
 
-torchrun ${DISTRIBUTED_ARGS[@]} ../../pretrain_mamba_moe_exp.py \
+torchrun ${DISTRIBUTED_ARGS[@]} ../../tools/run_jamba_text_generation_server_1node_chat.py \
     ${GPT_MODEL_ARGS[@]} \
     ${MOE_ARGS[@]} \
     ${MAMBA_ARGS[@]} \

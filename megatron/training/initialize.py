@@ -6,6 +6,7 @@ import random
 import os
 import time
 import warnings
+import json
 
 import numpy as np
 import torch
@@ -20,7 +21,7 @@ from megatron.core.rerun_state_machine import initialize_rerun_state_machine, Re
 from megatron.training.arguments import parse_args, validate_args
 from megatron.training.yaml_arguments import validate_yaml
 from megatron.training.checkpointing import load_args_from_checkpoint
-from megatron.training.global_vars import set_global_variables
+from megatron.training.global_vars import set_global_variables, set_global_variables_wo_batches_tokenizer
 from megatron.core.fusions.fused_bias_dropout import bias_dropout_add_fused_train
 from megatron.core.fusions.fused_bias_gelu import bias_gelu
 from megatron.core.fusions.fused_bias_swiglu import bias_swiglu
@@ -37,7 +38,8 @@ def initialize_megatron(
     allow_no_cuda=False,
     skip_mpu_initialization=False,
     get_embedding_ranks=None,
-    get_position_embedding_ranks=None
+    get_position_embedding_ranks=None,
+    config_file=None
 ):
     """Set global variables, initialize distributed, and
     set autoresume and random seeds.
@@ -53,7 +55,7 @@ def initialize_megatron(
 
     # Parse arguments
     args = parse_args(extra_args_provider, ignore_unknown_args)
-
+    print("### args type: {}\n".format(type(args)))
     # Prep for checkpoint conversion.
     if args.ckpt_convert_format is not None:
         assert args.ckpt_convert_save is not None
@@ -70,7 +72,19 @@ def initialize_megatron(
             "before initializing LocalCheckpointManager."
         )
         load_args_from_checkpoint(args)
+    if config_file is not None:
+        # 读取 config.json 文件
+        with open(config_file, "r") as f:
+            config_dict = json.load(f)
 
+        # 创建一个 argparse.Namespace 对象
+        # args = argparse.Namespace()
+
+        # 将 config_dict 中的键值对更新到 args 对象中
+        args.__dict__.update(config_dict)
+
+        # 打印更新后的 args 对象
+        print("### args after config.json: {}\n".format(vars(args)))
     if args.yaml_cfg is not None:
         args = validate_yaml(args, args_defaults)
     else:
@@ -79,7 +93,10 @@ def initialize_megatron(
 
     # set global args, build tokenizer, and set adlr-autoresume,
     # tensorboard-writer, and timers.
-    set_global_variables(args)
+    if config_file is not None:
+        set_global_variables_wo_batches_tokenizer(args)
+    else:
+        set_global_variables(args)
 
     # set logging level
     setup_logging()
