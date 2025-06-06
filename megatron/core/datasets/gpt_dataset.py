@@ -24,7 +24,7 @@ import transformers
 # print("### local_tokenizer : {}\n".format(local_tokenizer))
 logger = logging.getLogger(__name__)
 
-_PAD_TOKEN_ID = -1
+_PAD_TOKEN_ID = -100
 
 
 @dataclass
@@ -55,6 +55,9 @@ class GPTDatasetConfig(BlendedMegatronDatasetConfig):
 
     s3_cache_path: str = None
     """Path for caching indices for s3 dataloading."""
+
+    is_sft_dataset: bool = None
+    """Whether to use sft gpt dataset."""
 
     def __post_init__(self) -> None:
         """Do asserts and set fields post init"""
@@ -94,6 +97,7 @@ class GPTDataset(MegatronDataset):
         index_split: Split,
         config: GPTDatasetConfig,
     ) -> None:
+        # print("### gptdataset init indexed_indices: {}\n".format(indexed_indices))
         super().__init__(
             indexed_dataset, dataset_path, indexed_indices, num_samples, index_split, config
         )
@@ -178,64 +182,104 @@ class GPTDataset(MegatronDataset):
         else:
             text, _ = self._query_document_sample_shuffle_indices(idx)
         # if len(text) != 4097:
-        #     print("wrong txt: {}\n".format(text))
-        text = torch.from_numpy(text).long()
-        if self.config.add_extra_token_to_sequence:
-            tokens = text[:-1].contiguous()
-            labels = text[1:].contiguous()
-        else:
-            tokens = text
-            labels = torch.roll(text, shifts=-1, dims=0)
-            labels[-1] = self._pad_token_id
+        # print("first read txt: {}\n".format(text))
+        if self.config.is_sft_dataset:
+            assert len(text) % 2 == 0, f'tokens length must be divisible by 2, len(text): {len(text)}'
+            # text = torch.from_numpy(text).long()
+            half_len = int(len(text) / 2)
+            tokens, labels = text[:half_len], text[half_len:]
 
-        if (
-            not self.masks_and_position_ids_are_cacheable
-            or not self.masks_and_position_ids_are_cached
-        ):
-            attention_mask, loss_mask, position_ids = _get_ltor_masks_and_position_ids(
-                tokens,
-                self.config.tokenizer.eod,
-                self.config.reset_position_ids,
-                self.config.reset_attention_mask,
-                self.config.eod_mask_loss,
-                self.config.create_attention_mask,
-            )
-            if self.masks_and_position_ids_are_cacheable:
-                self.cached_attention_mask = attention_mask
-                self.cached_loss_mask = loss_mask
-                self.cached_position_ids = position_ids
-                self.masks_and_position_ids_are_cached = True
-        else:
-            attention_mask = self.cached_attention_mask
-            loss_mask = self.cached_loss_mask
-            position_ids = self.cached_position_ids
+            tokens = torch.from_numpy(tokens).long()
+            labels = torch.from_numpy(labels).long()
+            # attention_mask = torch.ones_like(tokens)
 
-        # For padded sequences, mask the loss
-        loss_mask[labels == self._pad_token_id] = 0.0
+            assert self.config.add_extra_token_to_sequence
+            tmp = self.config.sequence_length + int(self.config.add_extra_token_to_sequence)
+            if len(tokens) > tmp:
+                tokens = tokens[:tmp]
+                labels = labels[:tmp]
+                # attention_mask = attention_mask[:tmp]
 
-        # For padded sequences, ensure the embedding layer can map the token ID
-        tokens[tokens == self._pad_token_id] = 0
-        labels[labels == self._pad_token_id] = 0
+            else:
+                num_pads = self.config.sequence_length + int(self.config.add_extra_token_to_sequence) - len(tokens)
+                tokens = torch.nn.functional.pad(tokens, pad=(0, num_pads), mode='constant', value=self.config.tokenizer.eod)
+                labels = torch.nn.functional.pad(labels, pad=(0, num_pads), mode='constant', value=-100)
+                # attention_mask = torch.nn.functional.pad(attention_mask, pad=(0, num_pads), mode='constant', value=0)
 
-        # Batch padding sequence so we mask the loss
-        if idx is None:
-            loss_mask = torch.zeros_like(loss_mask)
+            tokens = tokens[:-1].contiguous()
+            labels = labels[1:].contiguous()
+            
+            # attention_mask = attention_mask[:-1].contiguous() < 0.5
+            
+            loss_mask = torch.ones_like(tokens)
+            position_ids = torch.arange(0, len(tokens))
+            loss_mask[labels == -100] = 0.0
 
-        if self.config.create_attention_mask:
             return {
                 "tokens": tokens,
                 "labels": labels,
-                "attention_mask": attention_mask,
+                # "attention_mask": attention_mask,
                 "loss_mask": loss_mask,
                 "position_ids": position_ids,
             }
         else:
-            return {
-                "tokens": tokens,
-                "labels": labels,
-                "loss_mask": loss_mask,
-                "position_ids": position_ids,
-            }
+            text = torch.from_numpy(text).long()
+            if self.config.add_extra_token_to_sequence:
+                tokens = text[:-1].contiguous()
+                labels = text[1:].contiguous()
+            else:
+                tokens = text
+                labels = torch.roll(text, shifts=-1, dims=0)
+                labels[-1] = self._pad_token_id
+
+            if (
+                not self.masks_and_position_ids_are_cacheable
+                or not self.masks_and_position_ids_are_cached
+            ):
+                attention_mask, loss_mask, position_ids = _get_ltor_masks_and_position_ids(
+                    tokens,
+                    self.config.tokenizer.eod,
+                    self.config.reset_position_ids,
+                    self.config.reset_attention_mask,
+                    self.config.eod_mask_loss,
+                    self.config.create_attention_mask,
+                )
+                if self.masks_and_position_ids_are_cacheable:
+                    self.cached_attention_mask = attention_mask
+                    self.cached_loss_mask = loss_mask
+                    self.cached_position_ids = position_ids
+                    self.masks_and_position_ids_are_cached = True
+            else:
+                attention_mask = self.cached_attention_mask
+                loss_mask = self.cached_loss_mask
+                position_ids = self.cached_position_ids
+
+            # For padded sequences, mask the loss
+            loss_mask[labels == self._pad_token_id] = 0.0
+
+            # For padded sequences, ensure the embedding layer can map the token ID
+            tokens[tokens == self._pad_token_id] = 0
+            labels[labels == self._pad_token_id] = 0
+
+            # Batch padding sequence so we mask the loss
+            if idx is None:
+                loss_mask = torch.zeros_like(loss_mask)
+
+            if self.config.create_attention_mask:
+                return {
+                    "tokens": tokens,
+                    "labels": labels,
+                    "attention_mask": attention_mask,
+                    "loss_mask": loss_mask,
+                    "position_ids": position_ids,
+                }
+            else:
+                return {
+                    "tokens": tokens,
+                    "labels": labels,
+                    "loss_mask": loss_mask,
+                    "position_ids": position_ids,
+                }
 
     def _query_document_sample_shuffle_indices(
         self, idx: int
@@ -261,100 +305,111 @@ class GPTDataset(MegatronDataset):
         document_ids = []
         sample_parts = []
 
-        # Sample spans a single document
-        if doc_index_beg == doc_index_end:
-            # Add the document id
+        if self.config.is_sft_dataset:
+            assert doc_index_end - doc_index_beg == 1, f"doc_index_end: {len(doc_index_end)} != doc_index_beg: {len(doc_index_beg)} + 1"
             document_ids.append(self.document_index[doc_index_beg])
             token_ids = self.dataset.get(
                     self.document_index[doc_index_beg],
                     offset=doc_index_beg_offset,
-                    length=doc_index_end_offset
-                    - doc_index_beg_offset
-                    + self.config.add_extra_token_to_sequence,
+                    length=None,
+                    # + self.config.add_extra_token_to_sequence,
                 )
-            # print("### _query_document_sample_shuffle_indices txt: {} \n len:{} Add the entire sample: {}\n".format(local_tokenizer.decode(token_ids=token_ids), len(token_ids), token_ids))
-            
-            # Add the entire sample
-            sample_parts.append(token_ids
-                # self.dataset.get(
-                #     self.document_index[doc_index_beg],
-                #     offset=doc_index_beg_offset,
-                #     length=doc_index_end_offset
-                #     - doc_index_beg_offset
-                #     + self.config.add_extra_token_to_sequence,
-                # )
-            )
-
-        # Sample spans multiple documents
+            sample_parts.append(token_ids)
         else:
-            add_idx_count = 0
-            total_len = 0
-            # offset_len_list = []
-            # length_list = []
-            # token_ids_orig_len_list = []
-            # token_ids_len_list = []
-            # add_idx_count_list = []
-            for i in range(doc_index_beg, doc_index_end + 1):
+            # Sample spans a single document
+            if doc_index_beg == doc_index_end:
                 # Add the document id
-                document_ids.append(self.document_index[i])
-
-                # Add the sample part
-                offset = 0 if i > doc_index_beg else doc_index_beg_offset
-                # offset_len_list.append(offset)
-                length = (
-                    None
-                    if i < doc_index_end
-                    else doc_index_end_offset + self.config.add_extra_token_to_sequence
-                )
-                # length_list.append(length)
-                token_ids = self.dataset.get(self.document_index[i], offset=offset, length=length)
-                # token_ids_orig_len_list.append(len(token_ids))
-                if i < doc_index_end:
-                    if token_ids[-1] != 151645 or token_ids[-1] != 151643:
-                        # token_ids.append(151645)
-                        token_ids = numpy.append(token_ids, 151645)
-                        add_idx_count = add_idx_count + 1
-                else:
-                    if add_idx_count > 0:
-                        token_ids = token_ids[:-add_idx_count]
-                total_len = total_len + len(token_ids)
-                if total_len > (self.config.sequence_length + self.config.add_extra_token_to_sequence):
-                    token_ids = token_ids[:self.config.sequence_length + self.config.add_extra_token_to_sequence - total_len]
-                    sample_parts.append(
-                        token_ids
+                document_ids.append(self.document_index[doc_index_beg])
+                token_ids = self.dataset.get(
+                        self.document_index[doc_index_beg],
+                        offset=doc_index_beg_offset,
+                        length=doc_index_end_offset
+                        - doc_index_beg_offset
+                        + self.config.add_extra_token_to_sequence,
                     )
-                    break
-                elif total_len == (self.config.sequence_length + self.config.add_extra_token_to_sequence):
-                    sample_parts.append(
-                        token_ids
-                    )
-                    break
-                # add_idx_count_list.append(add_idx_count)
-                # token_ids_len_list.append(len(token_ids))
+                # print("### _query_document_sample_shuffle_indices txt: {} \n len:{} Add the entire sample: {}\n".format(local_tokenizer.decode(token_ids=token_ids), len(token_ids), token_ids))
                 
-                # print("### _query_document_sample_shuffle_indices len: {} \n true len: {}\n Add the sample part: {}\n txt: {}\n".format(length, len(token_ids), token_ids, local_tokenizer.decode(token_ids=token_ids) ))
-                # print("### _query_document_sample_shuffle_indices txt: {} \n len:{} Add the sample: {}\n".format(local_tokenizer.decode(token_ids=token_ids), len(token_ids), token_ids))
-            
-                sample_parts.append(
-                    token_ids
+                # Add the entire sample
+                sample_parts.append(token_ids
+                    # self.dataset.get(
+                    #     self.document_index[doc_index_beg],
+                    #     offset=doc_index_beg_offset,
+                    #     length=doc_index_end_offset
+                    #     - doc_index_beg_offset
+                    #     + self.config.add_extra_token_to_sequence,
+                    # )
                 )
-        assert len(document_ids) == len(
-            sample_parts
-        ), f"len(document_ids) ({len(document_ids)}) != len(sample_parts) ({len(sample_parts)})"
 
-        length = sum(map(len, sample_parts))
+            # Sample spans multiple documents
+            else:
+                add_idx_count = 0
+                total_len = 0
+                # offset_len_list = []
+                # length_list = []
+                # token_ids_orig_len_list = []
+                # token_ids_len_list = []
+                # add_idx_count_list = []
+                for i in range(doc_index_beg, doc_index_end + 1):
+                    # Add the document id
+                    document_ids.append(self.document_index[i])
 
-        # Pad the sample if necessary
-        # print("### length < (self.config.sequence_length + self.config.add_extra_token_to_sequence): {}\n".format(length < (self.config.sequence_length + self.config.add_extra_token_to_sequence)))
-        # print("### total sample_parts len: {}\n self.config.sequence_length: {}\n self.config.add_extra_token_to_sequence: {}\n".format(length, self.config.sequence_length, self.config.add_extra_token_to_sequence))
+                    # Add the sample part
+                    offset = 0 if i > doc_index_beg else doc_index_beg_offset
+                    # offset_len_list.append(offset)
+                    length = (
+                        None
+                        if i < doc_index_end
+                        else doc_index_end_offset + self.config.add_extra_token_to_sequence
+                    )
+                    # length_list.append(length)
+                    token_ids = self.dataset.get(self.document_index[i], offset=offset, length=length)
+                    # token_ids_orig_len_list.append(len(token_ids))
+                    if i < doc_index_end:
+                        if token_ids[-1] != 151645 or token_ids[-1] != 151643:
+                            # token_ids.append(151645)
+                            token_ids = numpy.append(token_ids, 151645)
+                            add_idx_count = add_idx_count + 1
+                    else:
+                        if add_idx_count > 0:
+                            token_ids = token_ids[:-add_idx_count]
+                    total_len = total_len + len(token_ids)
+                    if total_len > (self.config.sequence_length + self.config.add_extra_token_to_sequence):
+                        token_ids = token_ids[:self.config.sequence_length + self.config.add_extra_token_to_sequence - total_len]
+                        sample_parts.append(
+                            token_ids
+                        )
+                        break
+                    elif total_len == (self.config.sequence_length + self.config.add_extra_token_to_sequence):
+                        sample_parts.append(
+                            token_ids
+                        )
+                        break
+                    # add_idx_count_list.append(add_idx_count)
+                    # token_ids_len_list.append(len(token_ids))
+                    
+                    # print("### _query_document_sample_shuffle_indices len: {} \n true len: {}\n Add the sample part: {}\n txt: {}\n".format(length, len(token_ids), token_ids, local_tokenizer.decode(token_ids=token_ids) ))
+                    # print("### _query_document_sample_shuffle_indices txt: {} \n len:{} Add the sample: {}\n".format(local_tokenizer.decode(token_ids=token_ids), len(token_ids), token_ids))
+                
+                    sample_parts.append(
+                        token_ids
+                    )
+            assert len(document_ids) == len(
+                sample_parts
+            ), f"len(document_ids) ({len(document_ids)}) != len(sample_parts) ({len(sample_parts)})"
 
-        # assert length == 4097, "wrong length!!!!!!!!!!!!!! offset_len_list: {}\nlength_list: {}\ntoken_ids_orig_len_list: {}\ntoken_ids_len_list: {}\nadd_idx_count_list: {}\nif: {}, len:{}, ids:{}\n".format(offset_len_list, length_list, token_ids_orig_len_list, token_ids_len_list, add_idx_count_list, length < (self.config.sequence_length + self.config.add_extra_token_to_sequence), length, sample_parts)
+            length = sum(map(len, sample_parts))
 
-        if length < (self.config.sequence_length + self.config.add_extra_token_to_sequence):
-            sample_parts.append(
-                [self._pad_token_id]
-                * (self.config.sequence_length + self.config.add_extra_token_to_sequence - length)
-            )
+            # Pad the sample if necessary
+            # print("### length < (self.config.sequence_length + self.config.add_extra_token_to_sequence): {}\n".format(length < (self.config.sequence_length + self.config.add_extra_token_to_sequence)))
+            # print("### total sample_parts len: {}\n self.config.sequence_length: {}\n self.config.add_extra_token_to_sequence: {}\n".format(length, self.config.sequence_length, self.config.add_extra_token_to_sequence))
+
+            # assert length == 4097, "wrong length!!!!!!!!!!!!!! offset_len_list: {}\nlength_list: {}\ntoken_ids_orig_len_list: {}\ntoken_ids_len_list: {}\nadd_idx_count_list: {}\nif: {}, len:{}, ids:{}\n".format(offset_len_list, length_list, token_ids_orig_len_list, token_ids_len_list, add_idx_count_list, length < (self.config.sequence_length + self.config.add_extra_token_to_sequence), length, sample_parts)
+
+            if length < (self.config.sequence_length + self.config.add_extra_token_to_sequence):
+                sample_parts.append(
+                    [self._pad_token_id]
+                    * (self.config.sequence_length + self.config.add_extra_token_to_sequence - length)
+                )
 
         # assert length == 4097, "wrong length!!!!!!!!!!!!!! after add"
 
@@ -429,7 +484,7 @@ class GPTDataset(MegatronDataset):
             sequence_length = self.config.sequence_length
             num_tokens_per_epoch = self._get_num_tokens_per_epoch()
             
-            # print("### _build_document_sample_shuffle_indices self.indices: {}\n".format(self.indices))
+            # print("### _build_document_sample_shuffle_indices num_tokens_per_epoch: {}\n".format(num_tokens_per_epoch))
             # print("### _build_document_sample_shuffle_indices self.dataset.sequence_lengths: {}\n".format(self.dataset.sequence_lengths))
 
             # print("### _build_document_sample_shuffle_indices num_tokens_per_epoch: {}\n".format(num_tokens_per_epoch))
@@ -478,9 +533,13 @@ class GPTDataset(MegatronDataset):
             numpy_random_state = numpy.random.RandomState(self.config.random_seed)
 
             # Build the document index
+            # print("### _build_document_sample_shuffle_indices self.indices: {}, num_epochs: {}, separate_final_epoch: {}\n".format(self.indices, num_epochs, separate_final_epoch))
+
             document_index = _build_document_index(
                 self.indices, num_epochs, numpy_random_state, separate_final_epoch
             )
+            # print("### _build_document_sample_shuffle_indices document_index: {}\n".format(document_index))
+
 
             drop_last_partial_sequence = True
             if self.index_split == Split.valid:
@@ -496,26 +555,31 @@ class GPTDataset(MegatronDataset):
 
             assert document_index.dtype == numpy.int32
             assert self.dataset.sequence_lengths.dtype == numpy.int32
-            if len(document_index) * 2 > len(self.dataset.sequence_lengths):
-                # If "access density" of sequence_lengths is high, force load the mmap-ed array
-                # into memory by making a copy.
-                #
-                # System performance benefits come from two aspects:
-                #   1. We sequentially pre-load the whole file, most of which we expect to read
-                #   2. The GIL is held when entering the c++ program, improving the speed of which
-                #      improves parallelism
-                sequence_lengths_for_cpp = self.dataset.sequence_lengths.copy()
+            if self.config.is_sft_dataset:
+                num_samples = num_epochs * len(self.indices)
+                sample_index = build_sft_sample_idx(num_samples)
             else:
-                sequence_lengths_for_cpp = self.dataset.sequence_lengths
-            sample_index = helpers.build_sample_idx(
-                sequence_lengths_for_cpp,
-                document_index,
-                sequence_length,
-                num_epochs,
-                num_tokens_per_epoch,
-                drop_last_partial_sequence,
-                self.config.add_extra_token_to_sequence,
-            )
+                if len(document_index) * 2 > len(self.dataset.sequence_lengths):
+                    # If "access density" of sequence_lengths is high, force load the mmap-ed array
+                    # into memory by making a copy.
+                    #
+                    # System performance benefits come from two aspects:
+                    #   1. We sequentially pre-load the whole file, most of which we expect to read
+                    #   2. The GIL is held when entering the c++ program, improving the speed of which
+                    #      improves parallelism
+                    sequence_lengths_for_cpp = self.dataset.sequence_lengths.copy()
+                else:
+                    sequence_lengths_for_cpp = self.dataset.sequence_lengths
+                sample_index = helpers.build_sample_idx(
+                    sequence_lengths_for_cpp,
+                    document_index,
+                    sequence_length,
+                    num_epochs,
+                    num_tokens_per_epoch,
+                    drop_last_partial_sequence,
+                    self.config.add_extra_token_to_sequence,
+                )
+            # print("### _build_document_sample_shuffle_indices docusample_indexment_index: {}\n".format(sample_index))
 
             # Build the shuffle index
             if separate_final_epoch:
@@ -621,6 +685,20 @@ class GPTDataset(MegatronDataset):
                 num_epochs += 1
                 num_tokens += num_tokens_per_epoch
         return num_epochs
+
+
+def build_sft_sample_idx(num_samples):
+    """
+    Sample index (sample_idx) is used for GPT-2 like dataset for which the documents are flattened
+    and the samples are built based on this 1-D flatten array. It is a 2D array with sizes
+    [number-of-samples + 1, 2] where [..., 0] contains the index into `doc_idx` and [..., 1] is
+    the starting offset in that document.
+    """
+
+    dtype = numpy.int32
+    sample_idx = numpy.zeros((num_samples + 1, 2), dtype=dtype)
+    sample_idx[:, 0] = numpy.arange(len(sample_idx)) 
+    return sample_idx
 
 
 def _build_document_index(

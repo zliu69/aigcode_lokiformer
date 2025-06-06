@@ -17,6 +17,8 @@ from typing import List, Optional, Tuple, Union
 from contextlib import nullcontext
 import inspect
 
+import torch.distributed
+
 from megatron.training import get_args
 from megatron.training import print_rank_0
 from megatron.training import get_timers
@@ -213,9 +215,11 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
     loss_mask = loss_mask.view(-1).float()
     total_tokens = loss_mask.sum()
     loss = torch.cat([torch.sum(losses.view(-1) * loss_mask).view(1), total_tokens.view(1)])
-
+    # print("### rank: {}, loss_func total_tokens: {}, losses: {}, loss_mask: {}, loss: {}\n".format(torch.distributed.get_rank(), total_tokens, losses, loss_mask, loss))
     if args.context_parallel_size > 1:
-        torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group())
+        # torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group(), async_op=True)
+        handle = torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group(), async_op=True)
+        handle.wait()  # 确保 all_reduce 操作完成
 
     # Check individual rank losses are not NaN prior to DP all-reduce.
     rerun_state_machine = get_rerun_state_machine()
@@ -250,7 +254,8 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
 
     # Reduce loss for logging.
     reporting_loss = loss.clone().detach()
-    torch.distributed.all_reduce(reporting_loss, group=mpu.get_data_parallel_group())
+    handle = torch.distributed.all_reduce(reporting_loss, group=mpu.get_data_parallel_group(), async_op=True)
+    handle.wait()
 
     local_num_tokens = loss[1].clone().detach().to(torch.int)
     return (
@@ -318,6 +323,7 @@ def core_gpt_dataset_config_from_args(args):
         eod_mask_loss=args.eod_mask_loss,
         create_attention_mask=args.create_attention_mask_in_dataloader,
         s3_cache_path=args.s3_cache_path,
+        is_sft_dataset=args.is_sft_dataset,
     )
 
 

@@ -18,6 +18,7 @@ from megatron.core.transformer.attention import Attention
 from megatron.core.transformer.enums import AttnMaskType
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_config import MLATransformerConfig
+from megatron.core.transformer.enums import AttnBackend
 
 
 @dataclass
@@ -90,7 +91,8 @@ class MultiLatentAttentionV2(Attention):
             attention_type=self.attention_type,
             softmax_scale=self.softmax_scale,
             k_channels=self.q_head_dim,
-            v_channels=self.config.v_head_dim,
+            # v_channels=self.config.v_head_dim,
+            v_channels=self.q_head_dim if self.config.attention_backend == AttnBackend.fused else self.config.v_head_dim,
             cp_comm_type=cp_comm_type,
         )
 
@@ -170,7 +172,9 @@ class MultiLatentAttentionV2(Attention):
                 packed_seq_params=packed_seq_params,
                 attn_mask_type=attn_mask_type,
             )
-
+        if self.config.attention_backend == AttnBackend.fused:
+            s,b,_ = core_attn_out.shape
+            core_attn_out = core_attn_out.view(s,b, -1, self.q_head_dim)[..., :self.config.v_head_dim].contiguous().flatten(2)
         if packed_seq_params is not None:
             # reshape to same output shape as unpacked case
             # (t, np, hn) -> (t, b=1, h=np*hn)
@@ -395,6 +399,23 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
         query = query.contiguous()
         key = key.contiguous()
         value = value.contiguous()
+        if self.config.attention_backend == AttnBackend.fused:
+            value = padding(value, key.size(-1))
 
         # return query, key, value
         return query, key, value, kv_compressed
+
+class _Padding(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, pad_to):
+        ctx.inp_shape = x.shape
+        pad_x = torch.zeros(*ctx.inp_shape[:-1], pad_to, device=x.device, dtype=x.dtype)
+        pad_x[..., :ctx.inp_shape[-1]] = x
+        return pad_x
+    
+    @staticmethod
+    def backward(ctx, dy):
+        return dy[..., :ctx.inp_shape[-1]].contiguous(), None
+    
+def padding(x, pad_to):
+    return _Padding.apply(x, pad_to)
