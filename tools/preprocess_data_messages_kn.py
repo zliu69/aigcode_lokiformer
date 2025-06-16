@@ -107,10 +107,15 @@ class Encoder(object):
                             elif "下面" in turn["content"] or "下述" in turn["content"] or "以下" in turn["content"] or "下方" in turn["content"]:
                                 sentence = sentence + "<|im_start|>{}\n{}\n\n# knowledge of uploaded files\n{}<|im_end|>\n".format(turn["role"], turn["content"], data["knowledge"][kn_num:kn_num+len(turn["files"])])
                             else:
-                                if random.random()<0.5:
+                                tmp = random.random()
+                                if tmp<0.25:
                                     sentence = sentence + "<|im_start|>{}\n# knowledge of uploaded files\n{}\n\n{}<|im_end|>\n".format(turn["role"], data["knowledge"][kn_num:kn_num+len(turn["files"])], turn["content"])
-                                else:
+                                elif tmp<0.5:
                                     sentence = sentence + "<|im_start|>{}\n{}\n\n# knowledge of uploaded files\n{}<|im_end|>\n".format(turn["role"], turn["content"], data["knowledge"][kn_num:kn_num+len(turn["files"])])
+                                elif tmp<0.75:
+                                    sentence = sentence + "<|im_start|>{}\n{}\n\n{}<|im_end|>\n".format(turn["role"], data["knowledge"][kn_num:kn_num+len(turn["files"])], turn["content"])
+                                else:
+                                    sentence = sentence + "<|im_start|>{}\n{}\n\n{}<|im_end|>\n".format(turn["role"], turn["content"], data["knowledge"][kn_num:kn_num+len(turn["files"])])
                             kn_num = kn_num + len(turn["files"])
                         # sentence = sentence + "<|im_start|>{}\n{}<|im_end|>\n".format(turn["response"])
                     sentence = sentence + "<|endoftext|>"

@@ -217,7 +217,7 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
     loss = torch.cat([torch.sum(losses.view(-1) * loss_mask).view(1), total_tokens.view(1)])
     # print("### rank: {}, loss_func total_tokens: {}, losses: {}, loss_mask: {}, loss: {}\n".format(torch.distributed.get_rank(), total_tokens, losses, loss_mask, loss))
     if args.context_parallel_size > 1:
-        # torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group(), async_op=True)
+        # torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group())
         handle = torch.distributed.all_reduce(loss, group=mpu.get_context_parallel_group(), async_op=True)
         handle.wait()  # 确保 all_reduce 操作完成
 
@@ -254,6 +254,7 @@ def loss_func(loss_mask: torch.Tensor, output_tensor: torch.Tensor):
 
     # Reduce loss for logging.
     reporting_loss = loss.clone().detach()
+    # torch.distributed.all_reduce(reporting_loss, group=mpu.get_data_parallel_group())
     handle = torch.distributed.all_reduce(reporting_loss, group=mpu.get_data_parallel_group(), async_op=True)
     handle.wait()
 
