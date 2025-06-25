@@ -633,6 +633,9 @@ def save_checkpoint(iteration, model, optimizer, opt_param_scheduler, num_floati
                                            barrier=False)
         else:
             def iter_finalize_fn():
+                if args.s3:
+                    if os.path.exists(tracker_filename):
+                        os.remove(tracker_filename)
                 with open(tracker_filename, 'w') as f:
                     f.write(str(iteration))
                 print_rank_0(f'  successfully saved checkpoint from iteration {int(iteration):7d} to {args.save} '

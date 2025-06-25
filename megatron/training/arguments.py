@@ -1823,6 +1823,8 @@ def _add_checkpointing_args(parser):
                             ' Check StrictHandling docs for flags meaning.'
                             ' NOTE: This flag controls only distributed checkpoint'
                             ' load from storage, not loading state dict into the model.')
+    group.add_argument('--s3', action='store_true',
+                       help='Use s3 to save ckpts.')
     return parser
 
 
