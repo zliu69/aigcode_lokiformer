@@ -2,7 +2,7 @@
 MAX_RETRIES=100  # 最大重试次数
 RETRY_INTERVAL=10  # 每次重试的间隔时间（秒）
 
-循环执行 nslookup，直到成功解析地址
+# 循环执行 nslookup，直到成功解析地址
 retry_count=0
 while true; do
     # 执行 nslookup 命令
@@ -34,6 +34,11 @@ nslookup $MASTER_ADDR
 echo 
 export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
 # export CUDA_HOME=/usr/local/cuda
+export CUDA_PATH=/usr/local/cuda
+export CUDA_HOME=/usr/local/cuda
+export CUDNN_PATH=/usr
+export CXX=/usr/bin/g++
+export PATH=$CUDA_PATH/bin:$PATH
 sysctl -w fs.file-max=102400
 ulimit -n 65536
 sysctl -w vm.max_map_count=262144
@@ -109,7 +114,7 @@ esac
 
 # DATA_DIR="/sharedata/sy/data/matrix-206b/"
 DATA_PATH="
-/sharedata/data/pretrain/indexed_data/long_context/long-fineweb-edu-chinese-V2.1/128k_512k_text_document
+/sharedata/zimoliu/data/all_sampled_256k_20b/Retrieve-Pile_0.5_sampled_0.025_0
 "
 # /sharedata/zimoliu/data/megatron-format-dataset/instruction/WizardLM_evol_instruct_V2_196k_sft/WizardLM_evol_instruct_V2_conversations_document
 # /sharedata/zimoliu/data/megatron-format-dataset/instruction/WizardLM_evol_instruct_V2_196k_sft/WizardLM_evol_instruct_V2_conversations_document
@@ -165,22 +170,20 @@ DATA_PATH="
 TOKENIZER_PATH="/workspace/zimoliu/models/Qwen2.5-1.5B-Instruct-tokenizer"
 
 export CUDA_DEVICE_MAX_CONNECTIONS=1
-export NCCL_IB_TIMEOUT=19
-export NCCL_IB_QPS_PER_CONNECTION=8
+# export NCCL_IB_TIMEOUT=19
+# export NCCL_IB_QPS_PER_CONNECTION=8
 export NCCL_SOCKET_NTHREADS=8
-export NCCL_IB_SL=1
+# export NCCL_IB_SL=1
 export NCCL_IB_DISABLE=1
 export NCCL_TIMEOUT=600 
 # export CUDNN_LOGERR_DBG=1
 # export CUDNN_LOGDEST_DBG=stderr
 # export NCCL_DEBUG=INFO
-
 # export NCCL_SOCKET_IFNAME=eth0
 # export NCCL_IB_HCA=mlx5_0:1,mlx5_1:1,mlx5_2:1,mlx5_3:1,mlx5_6:1,mlx5_7:1
-# # # ,mlx5_8:1
-# export NCCL_IB_GID_INDEX=3
+# # ,mlx5_8:1
 # # export NCCL_DEBUG_SUBSYS=INIT,ENV,GRAPH
-
+# export NCCL_IB_GID_INDEX=3
 # export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # export NCCL_BLOCKING_WAIT=1
 
@@ -217,7 +220,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_7B_sft_test_cp1_pp4_ep4_dist_v2"
+EXP_NAME="jamba_7B_sft_test_cp2_pp4_ep2_dist_v1"
 GROUP_NAME="jamba_cp_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}

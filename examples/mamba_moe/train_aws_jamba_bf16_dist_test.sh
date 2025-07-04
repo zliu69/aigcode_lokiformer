@@ -33,6 +33,11 @@
 # nslookup $MASTER_ADDR
 # export MASTER_IP=$(nslookup $MASTER_ADDR | grep "Address:" | tail -n 1 | awk '{print $2}')
 # export CUDA_HOME=/usr/local/cuda
+export CUDA_PATH=/usr/local/cuda
+export CUDA_HOME=/usr/local/cuda
+export CUDNN_PATH=/usr
+export CXX=/usr/bin/g++
+export PATH=$CUDA_PATH/bin:$PATH
 sysctl -w fs.file-max=102400
 ulimit -n 65536
 sysctl -w vm.max_map_count=262144
@@ -108,7 +113,7 @@ esac
 
 # DATA_DIR="/sharedata/sy/data/matrix-206b/"
 DATA_PATH="
-/sharedata/data/pretrain/indexed_data/long_context/long-fineweb-edu-chinese-V2.1/128k_512k_text_document
+/sharedata/zimoliu/data/all_sampled_256k_20b/Retrieve-Pile_0.5_sampled_0.025_0
 "
 # /sharedata/zimoliu/data/megatron-format-dataset/instruction/WizardLM_evol_instruct_V2_196k_sft/WizardLM_evol_instruct_V2_conversations_document
 # /sharedata/zimoliu/data/megatron-format-dataset/instruction/WizardLM_evol_instruct_V2_196k_sft/WizardLM_evol_instruct_V2_conversations_document

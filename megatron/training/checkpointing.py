@@ -1137,7 +1137,7 @@ def _load_base_checkpoint_with_diff_p(
         else:
             checkpoint_name = get_checkpoint_name(load_dir, iteration, release, return_base_dir=False)
     try:
-        state_dict = torch.load(checkpoint_name, map_location='cpu')
+        state_dict = torch.load(checkpoint_name, map_location='cpu', weights_only=False)
     except ModuleNotFoundError:
         from megatron.legacy.fp16_deprecated import loss_scaler
 
@@ -1149,7 +1149,7 @@ def _load_base_checkpoint_with_diff_p(
             'megatron.legacy.fp16_deprecated.loss_scaler'
         ]
         sys.modules['megatron.model'] = sys.modules['megatron.legacy.model']
-        state_dict = torch.load(checkpoint_name, map_location='cpu')
+        state_dict = torch.load(checkpoint_name, map_location='cpu', weights_only=False)
         sys.modules.pop('fp16.loss_scaler', None)
         sys.modules.pop('megatron.fp16.loss_scaler', None)
         sys.modules.pop('megatron.model', None)
@@ -1443,9 +1443,11 @@ def _convert_to_new_state_dict_with_diff_p(state_dict, new_model):
     # print("### ep size: {}, ep rank: {}, ep group: {}, rank: {}\n".format(mpu.get_expert_model_parallel_world_size(), mpu.get_expert_model_parallel_rank(), torch.distributed.get_process_group_ranks(mpu.get_expert_model_parallel_group()), torch.distributed.get_rank()))
 
     new_model_state_dict = new_model.state_dict().copy()
-    new_state_dict = state_dict.copy()
+    # new_state_dict = state_dict.copy()
     layer_num_pattern = re.compile(r'layers\.(\d+)')
-    exp_weight_pattern = re.compile(r'weight(\d+)$')
+    # exp_weight_pattern = re.compile(r'weight(\d+)$')
+    exp1_weight_pattern = re.compile(r'linear_fc1.weight(\d+)$')
+    exp2_weight_pattern = re.compile(r'linear_fc2.weight(\d+)$')
     # print("### new model state dict: {}, ckpt model state dict: {}\n".format(new_model_state_dict, new_state_dict))
     for key in new_model.state_dict():
         # if key in new_state_dict:
@@ -1457,38 +1459,67 @@ def _convert_to_new_state_dict_with_diff_p(state_dict, new_model):
             new_key = layer_num_pattern.sub(f'layers.{new_layer_num}', key)
             
             if "mlp.experts." in key:
-                match = exp_weight_pattern.search(new_key)
+                if "linear_fc1" in key and "_extra_state" not in key:
+                    match = exp1_weight_pattern.search(new_key)
+                    # exp_weight_pattern = exp1_weight_pattern
+                elif "linear_fc2" in key and "_extra_state" not in key:
+                    match = exp2_weight_pattern.search(new_key)
+                    # exp_weight_pattern = exp2_weight_pattern
+                else:
+                    # print("### rank: {}, key without exp numb: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), new_key))
+                    new_model_state_dict[key] = state_dict[new_key]
+                    continue 
+                # print("### rank: {}, key: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), key))
+                # print("### rank: {}, new key: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), new_key))
                 original_weight_num = int(match.group(1))
-                weight_list = []
-                if original_weight_num == 1:
-                    base_name_prefix = new_key[:match.start()]
-                    # print("### base_name_prefix: {}\n".format(base_name_prefix))
-                    for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
-                        weight_name = f"{base_name_prefix}linear_fc1.weight{exp_num}"
-                        if weight_name in new_state_dict:
-                            # print("### weight name fc1: {}\n".format(weight_name))
-                            weight_list.append(new_state_dict[weight_name])
-                        else:
-                            print("### weight matrix doesnt exist: {}\n".format(weight_name))
-                    
-
-                    new_model_state_dict[key] = torch.transpose(torch.cat(weight_list, dim=0), 1, 0)
+                # ep_multiple = original_weight_num // 4 # old exp num per pp rank
+                # # ep_multiple = original_weight_num // 8 # old exp num per pp rank
+                # if ep_multiple != ep_id:
+                #     continue
+                new_exp_num = original_weight_num % 4
+                # new_exp_num = original_weight_num % 8
+                if "linear_fc1" in key and "_extra_state" not in key:
+                    new_key = exp1_weight_pattern.sub(f'linear_fc1.weight{new_exp_num}', new_key)
+                    # exp_weight_pattern = exp1_weight_pattern
+                elif "linear_fc2" in key and "_extra_state" not in key:
+                    new_key = exp2_weight_pattern.sub(f'linear_fc2.weight{new_exp_num}', new_key)
                 
                 else:
-                    base_name_prefix = new_key[:match.start()]
-                    # print("### base_name_prefix: {}\n".format(base_name_prefix))
-                    for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
-                        weight_name = f"{base_name_prefix}linear_fc2.weight{exp_num}"
-                        if weight_name in new_state_dict:
-                            # print("### weight name fc2: {}\n".format(weight_name))
-                            weight_list.append(new_state_dict[weight_name])
-                        else:
-                            print("### weight matrix doesnt exist: {}\n".format(weight_name))
+                    # print("### rank: {}, key without exp numb: {}, not in mlp.experts. linear_fc1 linear_fc2\n".format(torch.distributed.get_rank(), new_key))
+                    new_model_state_dict[key] = state_dict[new_key]
+                    continue 
+                # match = exp_weight_pattern.search(new_key)
+                # original_weight_num = int(match.group(1))
+                # weight_list = []
+                # if original_weight_num == 1:
+                #     base_name_prefix = new_key[:match.start()]
+                #     # print("### base_name_prefix: {}\n".format(base_name_prefix))
+                #     for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
+                #         weight_name = f"{base_name_prefix}linear_fc1.weight{exp_num}"
+                #         if weight_name in new_state_dict:
+                #             # print("### weight name fc1: {}\n".format(weight_name))
+                #             weight_list.append(new_state_dict[weight_name])
+                #         else:
+                #             print("### weight matrix doesnt exist: {}\n".format(weight_name))
                     
 
-                    new_model_state_dict[key] = torch.transpose(torch.cat(weight_list, dim=1), 1, 0)
+                #     new_model_state_dict[key] = torch.transpose(torch.cat(weight_list, dim=0), 1, 0)
+                
+                # else:
+                #     base_name_prefix = new_key[:match.start()]
+                #     # print("### base_name_prefix: {}\n".format(base_name_prefix))
+                #     for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
+                #         weight_name = f"{base_name_prefix}linear_fc2.weight{exp_num}"
+                #         if weight_name in new_state_dict:
+                #             # print("### weight name fc2: {}\n".format(weight_name))
+                #             weight_list.append(new_state_dict[weight_name])
+                #         else:
+                #             print("### weight matrix doesnt exist: {}\n".format(weight_name))
+                    
 
-                continue
+                #     new_model_state_dict[key] = torch.transpose(torch.cat(weight_list, dim=1), 1, 0)
+
+                # continue
 
                 # new_exp_num = original_exp_num + () * 4 ### ep per ep rank
                 # new_key = exp_weight_pattern.sub(f'weight{new_exp_num}', new_key)
@@ -2117,7 +2148,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
 
             # When "--fp8-param-gather" is disabled, this function doesn't modify anything.
             fix_fp8_params_lose_precision_when_loading_dist_ckpt(load_kwargs['sharded_state_dict'])
-    elif (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() > args.old_pp_num) and (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() > args.old_ep_num):
+    elif (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() > args.old_pp_num) and (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() >= args.old_ep_num):
         state_dict, checkpoint_name, release, ckpt_type = _load_base_checkpoint_with_diff_p(
             load_dir, args, rank0=False, checkpointing_context=checkpointing_context,
             **load_kwargs
@@ -2203,7 +2234,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
     if not skip_load_to_model_and_opt:
         
         if len(model) == 1:
-            if (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() > args.old_pp_num) and (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() > args.old_ep_num):
+            if (args.old_pp_num is not None and mpu.get_pipeline_model_parallel_world_size() > args.old_pp_num) and (args.old_ep_num is not None and mpu.get_expert_model_parallel_world_size() >= args.old_ep_num):
                 # for key in state_dict['model']:
                 #     if isinstance(state_dict['model'][key], torch.Tensor):
                         # print("### load checkpoint rank: {}, pprank {}, eprank: {}, origin old model state_dict k: {}, shape: {}, param: {}\n".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), key, state_dict['model'][key].shape, state_dict['model'][key]))
