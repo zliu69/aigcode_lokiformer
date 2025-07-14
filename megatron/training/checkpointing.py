@@ -1045,7 +1045,7 @@ def _load_base_checkpoint(
             'megatron.legacy.fp16_deprecated.loss_scaler'
         ]
         sys.modules['megatron.model'] = sys.modules['megatron.legacy.model']
-        state_dict = torch.load(checkpoint_name, map_location='cpu')
+        state_dict = torch.load(checkpoint_name, map_location='cpu', weights_only=False)
         sys.modules.pop('fp16.loss_scaler', None)
         sys.modules.pop('megatron.fp16.loss_scaler', None)
         sys.modules.pop('megatron.model', None)
@@ -1247,7 +1247,7 @@ def _load_base_checkpoint_list_with_diff_p(
     try:
         state_dict_list = []
         for checkpoint_name in checkpoint_names:
-            state_dict = torch.load(checkpoint_name, map_location='cpu')
+            state_dict = torch.load(checkpoint_name, map_location='cpu', weights_only=False)
             state_dict_list.append(state_dict)
     # except ModuleNotFoundError:
     #     from megatron.legacy.fp16_deprecated import loss_scaler
@@ -2200,6 +2200,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
     else:
         try:
             iteration = state_dict['iteration']
+            print_rank_0("Original iteration: {}.\n".format(iteration))
             iteration = 0
         except KeyError:
             try:  # Backward compatible with older checkpoints
@@ -2431,7 +2432,7 @@ def load_biencoder_checkpoint(model, only_query_model=False,
         print('global rank {} is loading checkpoint {}'.format(
             torch.distributed.get_rank(), checkpoint_name))
 
-    state_dict = torch.load(checkpoint_name, map_location='cpu')
+    state_dict = torch.load(checkpoint_name, map_location='cpu', weights_only=False)
     ret_state_dict = state_dict['model']
 
     if only_query_model:

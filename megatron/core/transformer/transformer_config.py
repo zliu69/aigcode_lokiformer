@@ -950,6 +950,9 @@ class MLATransformerConfig(TransformerConfig):
     max_position_embeddings: int = 163840
     """Maximum position embeddings for the original model."""
 
+    original_max_position_embeddings: int = 163840
+    """Maximum position embeddings for the original model."""
+
     beta_fast: float = 32
     """Beta fast for YaRN RoPE."""
 
