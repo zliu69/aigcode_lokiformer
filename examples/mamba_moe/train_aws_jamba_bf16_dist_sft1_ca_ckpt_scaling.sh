@@ -230,8 +230,8 @@ CHECKPOINT_SAVE_DIR="/sharedata/zimoliu/ckpts/${EXP_NAME}"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/code/previous_ckpt/jamba_60B_fp8_e4m3_tev21_official_mbs4_gpu256_continue_from_te_ckpt9000_v2"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/code/previous_ckpt/jamba_60B_long_context_test_32k_cp2_pp4_ep4_v2"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/code/previous_ckpt/jamba_60B_te_2node_pp4_ep4_official_ckpt0"
-CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_ckpt_scaling_pp4_ep8_v1"
-# CHECKPOINT_LOAD_DIR="./checkpoints/jamba_60B_te_2node_pp2_ep8_official_ckpt0"
+# CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_ckpt_scaling_pp4_ep8_v1"
+CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_test_cp1_pp8_ep4_v2"
 
 # "./checkpoints/${EXP_NAME}"
 DATACACHE_DIR="./data-cache/${EXP_NAME}"
@@ -271,7 +271,7 @@ GPT_MODEL_ARGS=(
     # --jamba-use-upcycling
     --jamba-parallel-scaling
     # --old-decoder-last-pipeline-num-layers 2
-    --old-pp-num 4
+    --old-pp-num 8
     --old-ep-num 4
     # --local2te
     --num-attention-heads $NUM_ATTENTION_HEADS

@@ -78,8 +78,9 @@ def broadcast_from_last_pipeline_stage(size, dtype, tensor=None):
 
 
 def _send_and_recv_from_last_to_first_pipeline_stage(tensor=None):
-    is_last_stage = mpu.is_pipeline_last_stage()
-    is_first_stage = mpu.is_pipeline_first_stage()
+    is_last_stage = mpu.is_pipeline_last_stage(ignore_virtual=True)
+    is_first_stage = mpu.is_pipeline_first_stage(ignore_virtual=True)
+    # print("### rank: {}, is_last_stage: {}, is_first_stage: {}, tensor: {}\n".format(torch.distributed.get_rank(), is_last_stage, is_first_stage, tensor))
 
     if is_last_stage or is_first_stage:
         if is_first_stage:
@@ -96,6 +97,8 @@ def _send_and_recv_from_last_to_first_pipeline_stage(tensor=None):
         for req in reqs:
             req.wait()
         # To protect against race condition when using batch_isend_irecv().
+        # print("### rank: {}, _send_and_recv_from_last_to_first_pipeline_stage complete\n".format(torch.distributed.get_rank()))
+
         torch.cuda.synchronize()
 
         return tensor
@@ -130,8 +133,10 @@ def copy_from_last_to_first_pipeline_stage(size, dtype, tensor=None):
     """Copy tensor values from last stage into the first stage.
     Note that the input tensor is updated in place."""
 
-    is_last_stage = mpu.is_pipeline_last_stage()
-    is_first_stage = mpu.is_pipeline_first_stage()
+    is_last_stage = mpu.is_pipeline_last_stage(ignore_virtual=True)
+    is_first_stage = mpu.is_pipeline_first_stage(ignore_virtual=True)
+    print("### rank: {}, copy_from_last_to_first_pipeline_stage  is_last_stage: {}, is_first_stage: {}\n".format(torch.distributed.get_rank(), is_last_stage, is_first_stage))
+
     # If first stage and last state are the same, then there is no
     # pipeline parallelism and no need to communicate.
     if is_first_stage and is_last_stage:
@@ -140,6 +145,8 @@ def copy_from_last_to_first_pipeline_stage(size, dtype, tensor=None):
     if is_last_stage or is_first_stage:
         _is_cuda(tensor)
         is_contiguous = tensor.is_contiguous()
+        # print("### rank: {}, copy_from_last_to_first_pipeline_stage tensor: {}, is_contiguous: {}\n".format(torch.distributed.get_rank(), tensor,is_contiguous))
+
         if is_contiguous:
             tensor_ = tensor
         else:
@@ -150,11 +157,15 @@ def copy_from_last_to_first_pipeline_stage(size, dtype, tensor=None):
                                       dtype=dtype,
                                       device=torch.cuda.current_device())
         tensor_ = _send_and_recv_from_last_to_first_pipeline_stage(tensor_)
+        
         # Update the first stage tensor
         if is_first_stage and not is_contiguous:
             # print("### copy_from_last_to_first_pipeline_stage: copied tensor: {}\n".format(tensor_))
             tensor[...] = tensor_
+        # if is_first_stage:
+        #     print("### copy_from_last_to_first_pipeline_stage: copied tensor: {}\n".format(tensor))
 
+        #     print("### copy_from_last_to_first_pipeline_stage: copied tensor_: {}\n".format(tensor_))
 
 
 def broadcast_tensor(size, dtype, tensor=None, rank=0, data_parallel=False):

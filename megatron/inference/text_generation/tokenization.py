@@ -92,6 +92,32 @@ def tokenize_prompts(prompts=None, tokens_to_generate=None,
     return prompts_tokens_cuda_long_tensor, prompts_length_cuda_long_tensor
 
 
+def tokenize_prompts_local(prompts=None, tokens_to_generate=None,
+                     add_BOS=None, rank=0, data_parallel=False):
+    """Tokenize prompts and make them avaiable on all ranks.
+
+    Args:
+        data_parallel (bool): Broadcast tokens across a single data parallel model replica.
+    """
+
+    # On all ranks set to None so we can pass them to functions
+    prompts_tokens_cuda_long_tensor = None
+    prompts_length_cuda_long_tensor = None
+
+    # On the specified rank, build the above.
+
+    assert prompts is not None
+    assert tokens_to_generate is not None
+    # Tensor of tokens padded and their unpadded length.
+    print("### before _tokenize_prompts_and_batch")
+    prompts_tokens_cuda_long_tensor, prompts_length_cuda_long_tensor = \
+        _tokenize_prompts_and_batch(prompts, tokens_to_generate, add_BOS)
+    print("### after _tokenize_prompts_and_batch")
+    # We need the sizes of these tensors for the boradcast
+
+    return prompts_tokens_cuda_long_tensor, prompts_length_cuda_long_tensor
+
+
 def _tokenize_prompts_and_batch(prompts, tokens_to_generate, add_BOS):
     """Given a set of prompts and number of tokens to generate:
         - tokenize prompts
@@ -122,9 +148,10 @@ def _tokenize_prompts_and_batch(prompts, tokens_to_generate, add_BOS):
     # Get the prompts length.
     prompts_length = [len(prompt_tokens) for prompt_tokens in prompts_tokens]
     # Get the max prompts length.
-    max_prompt_len = max(prompts_length)
+    # max_prompt_len = max(prompts_length)
     # Number of tokens in the each sample of the batch.
-    samples_length = max_prompt_len + tokens_to_generate
+    # samples_length = max_prompt_len + tokens_to_generate
+    samples_length = tokens_to_generate
     # Now update the list of list to be of the same size: samples_length.
     for prompt_tokens, prompt_length in zip(prompts_tokens, prompts_length):
         padding_size = samples_length - prompt_length

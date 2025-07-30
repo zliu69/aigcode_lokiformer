@@ -100,7 +100,7 @@ case "${MODEL_SCALE}" in
         HIDDEN_SIZE=4096
         FFN_HIDDEN_SIZE=8192
         NUM_ATTENTION_HEADS=32
-        GLOBAL_BATCH_SIZE=1
+        GLOBAL_BATCH_SIZE=8
         ;;
     *)
         echo "Invalid version specified"
@@ -199,7 +199,7 @@ mkdir -p ${LOG_DIR}
 CHECKPOINT_SAVE_DIR="./checkpoints/${EXP_NAME}"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60B_128k_sft_v2_1node_pp8_ep1_official_ckpt1000"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60B_128k_v2_1node_pp8_ep1_official_ckpt10000"
-CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60B_128k_v5_1node_pp8_ep1_official_ckpt24000"
+CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000"
 
 DATACACHE_DIR="./data-cache/${EXP_NAME}"
 TENSORBOARD_DIR="./tensorboard/${EXP_NAME}"
@@ -239,8 +239,8 @@ GPT_MODEL_ARGS=(
     --normalization RMSNorm
     --position-embedding-type none
     # --no-position-embedding
-    --seq-length 131072
-    --max-position-embeddings 131072
+    --seq-length $SEQ_LEN
+    --max-position-embeddings $SEQ_LEN
     --original-max-position-embeddings 131072
     # --rotary-base 10000
     --attention-backend unfused # Can use (flash/fused/unfused/local)
@@ -293,7 +293,7 @@ GPT_MODEL_ARGS=(
     --seed 3147
     # --no-rope-fusion
 
-    --use-mcore-models
+    # --use-mcore-models
     --no-create-attention-mask-in-dataloader
 
     --decoder-last-pipeline-num-layers 2
@@ -362,7 +362,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 1
+    --micro-batch-size 2
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256

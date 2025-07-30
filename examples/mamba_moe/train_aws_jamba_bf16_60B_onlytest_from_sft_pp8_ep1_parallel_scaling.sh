@@ -112,7 +112,7 @@ esac
 
 # DATA_DIR="/sharedata/sy/data/matrix-206b/"
 DATA_PATH="
-/sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/fineweb-edu-chinese-V2.1-4-5_1.0_0.114_0
+/sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/ChineseWebText2_0.75_0.056_0
 "
 # /sharedata/zimoliu/scripts/data_process/validation_dataset_res/openwebmath_1.0_0
 # /sharedata/zimoliu/scripts/data_process/validation_dataset_res/opencoder_1.0_0
@@ -191,15 +191,15 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_128k_v5_1node_pp8_ep1_official_ckpt24000"
+EXP_NAME="jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000"
 GROUP_NAME="jamba_fp8_stage_annealing_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
 # CHECKPOINT_DIR="./checkpoints/${EXP_NAME}"
 CHECKPOINT_SAVE_DIR="/sharedata/zimoliu/ckpts/${EXP_NAME}"
-# CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_test_cp1_pp8_ep4_v2"
-CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_test_cp1_pp8_ep4_v5"
+CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_or_pp8_ep4_efa_sft_v2_8node"
+# CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_test_cp1_pp8_ep4_v5"
 DATACACHE_DIR="./data-cache/${EXP_NAME}"
 TENSORBOARD_DIR="./tensorboard/${EXP_NAME}"
 WANDB_DIR="./wandb/${EXP_NAME}"

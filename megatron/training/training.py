@@ -66,7 +66,7 @@ from megatron.core.parallel_state import (
     destroy_global_memory_buffer,
     destroy_model_parallel,
 )
-from megatron.core.pipeline_parallel import get_forward_backward_func
+from megatron.core.pipeline_parallel import get_forward_backward_func, forward_backward_pipelining_without_interleaving_wo_data
 from megatron.core.num_microbatches_calculator import (
     destroy_num_microbatches_calculator,
     get_current_global_batch_size,
@@ -102,6 +102,27 @@ from . import one_logger_utils
 from . import ft_integration
 
 stimer = StragglerDetector()
+
+from megatron.inference.text_generation.tokenization import (
+    tokenize_prompts_local,
+    detokenize_generations)
+
+from megatron.inference.text_generation.sampling import (
+    sample)
+
+from megatron.inference.text_generation.communication import (
+    copy_from_last_to_first_pipeline_stage)
+
+ 
+import transformers
+
+# stimer = StragglerDetector()
+
+# args = get_args()
+local_tokenizer = transformers.AutoTokenizer.from_pretrained(
+            pretrained_model_name_or_path="/workspace/zimoliu/models/Qwen2.5-1.5B-Instruct-tokenizer", 
+            trust_remote_code=True,
+        )
 
 
 def destroy_global_state():
@@ -437,21 +458,25 @@ def pretrain(
 
         iteration = args.iteration
 
-    if args.do_valid:
-        prefix = f'iteration {iteration} on validation set'
-        evaluate_and_print_results(prefix, forward_step_func,
-                                   valid_data_iterator, model,
-                                   iteration, process_non_loss_data_func, config,
-                                   verbose=True, write_to_tensorboard=not args.skip_train,
-                                   non_loss_data_func=non_loss_data_func)
+    # if args.do_valid:
+    #     prefix = f'iteration {iteration} on validation set'
+    #     evaluate_and_print_results(prefix, forward_step_func,
+    #                                valid_data_iterator, model,
+    #                                iteration, process_non_loss_data_func, config,
+    #                                verbose=True, write_to_tensorboard=not args.skip_train,
+    #                                non_loss_data_func=non_loss_data_func)
 
-    if args.do_test:
-        prefix = f'iteration {iteration} on test set'
-        evaluate_and_print_results(prefix, forward_step_func,
-                                   test_data_iterator, model,
-                                   iteration, process_non_loss_data_func, config,
-                                   verbose=True, write_to_tensorboard=not args.skip_train,
-                                   non_loss_data_func=non_loss_data_func)
+    # if args.do_test:
+    #     prefix = f'iteration {iteration} on test set'
+    #     evaluate_and_print_results(prefix, forward_step_func,
+    #                                test_data_iterator, model,
+    #                                iteration, process_non_loss_data_func, config,
+    #                                verbose=True, write_to_tensorboard=not args.skip_train,
+    #                                non_loss_data_func=non_loss_data_func)
+        
+    if args.do_chat:
+        print("### doing  chat\n")
+        chat(forward_step_func, model=model, config=config)
 
     wandb_writer = get_wandb_writer()
     if wandb_writer:
@@ -1906,6 +1931,228 @@ def evaluate(forward_step_func,
     rerun_state_machine.set_mode(rerun_mode)
 
     return total_loss_dict, collected_non_loss_data, False
+
+
+def chat(forward_step_func,
+             model,
+             config,
+             verbose=False,
+             ):
+    """Evaluation."""
+    args = get_args()
+    # timers = get_timers()
+
+    # timers('evaluate', log_level=0).start(barrier=True)
+
+    # if args.vision_pretraining and args.vision_pretraining_type == "dino":
+    #     from megatron.legacy.model.vision.knn_monitor import compute_feature_bank
+    #     compute_feature_bank(model)
+
+    # Turn on evaluation mode which disables dropout.
+    for model_module in model:
+        model_module.eval()
+
+    # Disable result validation during evaluation
+    rerun_state_machine = get_rerun_state_machine()
+    rerun_mode = rerun_state_machine.get_mode()
+    rerun_state_machine.set_mode(RerunMode.DISABLED)
+
+    # total_loss_dict = {}
+
+    # make validation batch size independent from training batch size
+    eval_batch_size = args.global_batch_size
+    window_size = args.seq_length
+    # eval_num_microbatches = eval_batch_size // \
+    #     (args.micro_batch_size * args.data_parallel_size)
+    # 全局预分配（假设 batch=1，vocab=50257）
+    MASK = torch.empty(1, 151680, dtype=torch.bool, device='cuda')
+
+    def apply_repetition_penalty(logits, pen_ids, penalty=1.5):
+        MASK.zero_()                           # 全部置 False
+        for t in pen_ids:
+            MASK[0, t] = True                  # 标记出现过的 token
+
+        logits[MASK] = torch.where(
+            logits[MASK] < 0,
+            logits[MASK] * penalty,
+            logits[MASK] / penalty
+        )
+        return logits
+    
+    print("### doing caht with length {} ===============================================\n".format(window_size))
+    while True:
+        should_stop = torch.tensor([0], dtype=torch.long, device=torch.cuda.current_device())
+
+        if mpu.is_pipeline_first_stage() and mpu.get_tensor_model_parallel_rank() == 0:
+                #and torch.distributed.get_rank()==0
+            user_input = input("[Input]: ")
+            
+            # print("### input tokens: {}\n".format(context_tokens_tensor))
+            user_input_format = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n".format(user_input)
+            context_tokens_tensor, context_length_tensor = tokenize_prompts_local(
+                        prompts=[user_input_format], tokens_to_generate=window_size, add_BOS=False,
+                        data_parallel=False, rank=torch.distributed.get_rank()
+                        )
+            context_length = int(context_length_tensor.item())
+        else:
+            context_tokens_tensor = None
+            context_length_tensor = None
+
+        with torch.no_grad():
+            iteration = 0
+            if verbose:
+                print_rank_0(f'Evaluating on {args.eval_iters * eval_batch_size} samples')
+            while iteration < window_size:
+                if mpu.is_pipeline_first_stage() and mpu.get_tensor_model_parallel_rank() == 0:
+                    if iteration > 0 :
+                        print("### rank: {}, iteration: {}, new_sample detokenized: {}\n".format(torch.distributed.get_rank(), iteration, local_tokenizer.batch_decode([new_sample], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
+                        # user_input_format = user_input_format + local_tokenizer.batch_decode([new_sample], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]
+                        context_tokens_tensor[0, context_length] = new_sample
+                        context_length = context_length + 1
+                        # print("### rank: {}, iteration: {}, user_input: {}\n".format(torch.distributed.get_rank(),iteration, user_input_format))
+                        print("### rank: {}, iteration: {}, user_input: {}\n".format(torch.distributed.get_rank(),iteration, local_tokenizer.batch_decode(context_tokens_tensor[:, :context_length], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
+                        
+                        
+                    # user_input_format = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n".format(user_input)
+
+                    
+                    # print("### rank: {}, iteration: {}, input tokens: {}, context_length: {}\n".format(torch.distributed.get_rank(), iteration, context_tokens_tensor, context_length))
+                    print("### rank: {}, iteration: {}, context_length: {}\n".format(torch.distributed.get_rank(), iteration, context_length))
+                
+                
+                # if verbose:
+                #     print_rank_0(f'Evaluating iter {iteration}/{args.eval_iters}')
+
+                # print("### rank: {}, iteration: {}, before barrier\n".format(torch.distributed.get_rank(), iteration))
+                torch.distributed.barrier(group=mpu.get_pipeline_model_parallel_group())
+                # print("### rank: {}, iteration: {}, after barrier\n".format(torch.distributed.get_rank(), iteration))
+
+                # forward_func = forward_backward_pipelining_without_interleaving_wo_data()
+                # Don't care about timing during evaluation
+                # config.timers = None
+                # ft_integration.on_eval_step_start()
+                if mpu.is_pipeline_last_stage(ignore_virtual=True):
+                    forward_data_store = forward_backward_pipelining_without_interleaving_wo_data(
+                        forward_step_func=forward_step_func,
+                        # data_iterator: Union[Iterator, List[Iterator]],
+                        model=model,
+                        num_microbatches=1,
+                        seq_length=window_size,
+                        input_tensor=context_tokens_tensor,
+                        micro_batch_size=1,
+                        decoder_seq_length=args.decoder_seq_length,
+                        forward_only=True,
+                        )
+                else:
+                    _ = forward_backward_pipelining_without_interleaving_wo_data(
+                        forward_step_func=forward_step_func,
+                        # data_iterator: Union[Iterator, List[Iterator]],
+                        model=model,
+                        num_microbatches=1,
+                        seq_length=window_size,
+                        input_tensor=context_tokens_tensor,
+                        micro_batch_size=1,
+                        decoder_seq_length=args.decoder_seq_length,
+                        forward_only=True,
+                        # forward_step_func=forward_step_func,
+                        # data_iterator=data_iterator,
+                        # model=model,
+                        # num_microbatches=eval_num_microbatches,
+                        # seq_length=args.seq_length,
+                        # micro_batch_size=args.micro_batch_size,
+                        # decoder_seq_length=args.decoder_seq_length,
+                        # forward_only=True
+                        )
+                
+                # ft_integration.on_eval_step_end()
+                # config.timers = get_timers()
+
+                # Empty unused memory
+                # if args.empty_unused_memory_level >= 1:
+                #     torch.cuda.empty_cache()
+
+                if mpu.is_pipeline_last_stage(ignore_virtual=True):
+                    # print("### rank: {}, forward_data_store: {}, dtype; {}\n".format(torch.distributed.get_rank(), forward_data_store, forward_data_store[0].dtype))
+                    # output_tensor = 
+                    logits = forward_data_store[0].contiguous().to(torch.float32)
+                    # print("### rank: {}, logits:{}, logits shape: {}, dtype:{}\n".format(torch.distributed.get_rank(), logits, logits.shape, logits.dtype))
+
+                    # last_token_logits = logits[:, context_length_tensor, :]
+                    # new_sample = sample(last_token_logits,
+                    #                     top_k=1,
+                    #                     top_p=0.,
+                    #                     temperature=0.95,
+                    #                     vocab_size=len(local_tokenizer))
+                    # print("### rank: {}, new_sample: {}\n".format(torch.distributed.get_rank(), new_sample))
+                    copy_from_last_to_first_pipeline_stage([1, window_size, 151680], torch.float32,
+                                                logits)
+                elif mpu.is_pipeline_first_stage(ignore_virtual=True):
+                    logits = torch.empty(
+                                [1, window_size, 151680],
+                                device=torch.cuda.current_device(),
+                                dtype=torch.float32,
+                            ).contiguous()
+                    # print("### rank: {}, logits before: {}, shape: {}\n".format(torch.distributed.get_rank(), logits, logits.shape))
+
+                    copy_from_last_to_first_pipeline_stage([1, window_size, 151680], torch.float32,
+                                                logits)
+                                    
+                    # print("### rank: {}, logits after: {}, shape: {}\n".format(torch.distributed.get_rank(), logits, logits.shape))
+                else:
+                    pass
+                
+                if mpu.is_pipeline_first_stage(ignore_virtual=True):
+                    # print("### rank0: {}, new_sample: {}, shape: {}\n".format(torch.distributed.get_rank(), logits, logits.shape))
+                    
+                    last_token_logits = logits[:, context_length-1, :].squeeze(1).float()
+                    # last_token_logits = apply_repetition_penalty(last_token_logits, [29333, 34369])
+                    new_sample = sample(last_token_logits,
+                                        top_k=args.do_chat_topk,
+                                        top_p=args.do_chat_topp,
+                                        temperature=args.do_chat_temperature,
+                                        vocab_size=151680)
+                    print("### rank: {}, new_sample token: {}\n".format(torch.distributed.get_rank(), new_sample))
+                    if int(new_sample.item()) == 151645:
+                        print("### rank: {}, stop\n".format(torch.distributed.get_rank()))
+                        print("[total output]: {}\n".format(local_tokenizer.batch_decode(context_tokens_tensor[:, :context_length], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
+                        should_stop.fill_(1)
+                        
+                else:
+                    pass
+
+                if mpu.is_pipeline_last_stage(ignore_virtual=True):
+                    del forward_data_store
+                    del logits
+                elif mpu.is_pipeline_first_stage(ignore_virtual=True):
+                    del logits
+                    del last_token_logits
+                    # del context_tokens_tensor
+                    # del context_length_tensor
+                else:
+                    pass
+                # print("### rank: {}, iteration: {} complete\n".format(torch.distributed.get_rank(), iteration))
+                    # print("### rank0: {}, detokenize new_sample: {}\n".format(torch.distributed.get_rank(), local_tokenizer.batch_decode([logits])))
+
+                torch.distributed.broadcast(should_stop, src=0, group=mpu.get_pipeline_model_parallel_group())
+                
+                torch.distributed.barrier(group=mpu.get_pipeline_model_parallel_group())
+                iteration += 1
+
+                if should_stop.item() == 1:
+                    del context_tokens_tensor
+                    del context_length_tensor
+                    torch.cuda.empty_cache()
+                    break
+
+        # timers('evaluate').stop()
+        # timers.log(['evaluate'])
+
+    rerun_state_machine.set_mode(rerun_mode)
+
+    rerun_state_machine.set_mode(rerun_mode)
+
+    return 
+
 
 def evaluate_and_print_results(prefix, forward_step_func,
                                data_iterator, model,

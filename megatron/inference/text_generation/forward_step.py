@@ -36,6 +36,7 @@ class ForwardStep:
             args.inference_batch_times_seqlen_threshold
 
     def _forward(self, tokens, position_ids, attention_mask):
+        print("### forward step tokens: {}, position_ids: {} att mask: {}\n".format(tokens, position_ids, attention_mask))
         return self.model(tokens, position_ids, attention_mask, inference_params=self.inference_params)
 
     def __call__(self, tokens, position_ids, attention_mask, recv_buffer_seq_length=None):
@@ -45,12 +46,14 @@ class ForwardStep:
         # This runs only if current_batch_x_seqlen > args.inference_batch_times_seqlen_threshold
         # and requires setting args.pipeline_model_parallel > 1. The batch will be split into
         # smaller microbatches to be pipelined through the stages.
+        print("### forwardstep __call__ tokens: {}, position_ids: {}, attention_mask: {}\n".format(tokens, position_ids, attention_mask))
         if self.pipeline_size_larger_than_one and self.pipelining_batch_x_seqlen != -1:
             seq_len = tokens.size(1) if recv_buffer_seq_length is None else recv_buffer_seq_length
             current_batch_x_seqlen = tokens.size(0) * seq_len
             if current_batch_x_seqlen >= self.pipelining_batch_x_seqlen:
                 micro_batch_size = \
                     max(1, self.pipelining_batch_x_seqlen // seq_len)
+                print("### use _with_pipelining_forward_step\n")
                 return self._with_pipelining_forward_step(tokens,
                                                           position_ids,
                                                           attention_mask,
@@ -60,7 +63,7 @@ class ForwardStep:
         recv_buffer = None
         if recv_buffer_seq_length is not None:
             recv_buffer = _allocate_recv_buffer(tokens.size(0), recv_buffer_seq_length)
-
+        print("### use _no_pipelining_forward_step\n")
         return self._no_pipelining_forward_step(tokens,
                                                 position_ids,
                                                 attention_mask,

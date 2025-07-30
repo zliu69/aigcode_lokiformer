@@ -2013,6 +2013,14 @@ def _add_validation_args(parser):
     group.add_argument('--skip-train', action='store_true',
                        default=False, help='If set, bypass the training loop, '
                        'optionally do evaluation for validation/test, and exit.')
+    group.add_argument('--do-chat', action='store_true',
+                       default=False, help='If set, only chat.')
+    group.add_argument('--do-chat-topk', type=int, default=1,
+                       help='Top k while chat generation sampling.')
+    group.add_argument('--do-chat-topp', type=float, default=0.,
+                       help='Top p while chat generation sampling.')
+    group.add_argument('--do-chat-temperature', type=float, default=0.95,
+                       help='Temperature while chat generation sampling.')
 
     return parser
 

@@ -1,7 +1,7 @@
 # Copyright (c) 2023, NVIDIA CORPORATION. All rights reserved.
 
 from typing import Literal, Optional
-
+import torch
 from torch import Tensor
 from contextlib import nullcontext
 from megatron.core import InferenceParams, parallel_state, tensor_parallel
@@ -187,9 +187,9 @@ class MambaMoEModel(LanguageModule):
 
     def forward(
         self,
-        input_ids: Tensor,
-        position_ids: Tensor,
-        attention_mask: Tensor,
+        input_ids: Tensor = None,
+        position_ids: Tensor = None,
+        attention_mask: Tensor = None,
         decoder_input: Tensor = None,
         labels: Tensor = None,
         inference_params: InferenceParams = None,
@@ -231,7 +231,7 @@ class MambaMoEModel(LanguageModule):
         # assert attention_mask is None, "The attention mask is ignored and should be set to None"
 
         # Run decoder.
-        
+        # print("### MambaMoEModel rank: {}".format(torch.distributed.get_rank(), decoder_input))
         hidden_states = self.decoder(
             hidden_states=decoder_input,
             attention_mask=attention_mask,

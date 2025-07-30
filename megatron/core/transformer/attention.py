@@ -206,6 +206,7 @@ class Attention(MegatronModule, ABC):
         """
         attn_mask_type = self.attn_mask_type
         if inference_params is None:
+        # print("### inference_params: {}\n".format(inference_params))
             return query, key, value, rotary_pos_emb, attn_mask_type
 
         # =================================================

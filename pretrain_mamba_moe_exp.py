@@ -174,7 +174,7 @@ def get_batch(data_iterator):
     """Generate a batch."""
 
     # TODO: this is pretty hacky, find a better way
-    if (not mpu.is_pipeline_first_stage()) and (not mpu.is_pipeline_last_stage()):
+    if ((not mpu.is_pipeline_first_stage()) and (not mpu.is_pipeline_last_stage())) or data_iterator==None:
         return None, None, None, None, None
 
     # get batches based on the TP rank you are on
@@ -291,6 +291,34 @@ def forward_step(data_iterator, model: MambaMoEModel):
     return output_tensor, partial(loss_func, loss_mask)
 
 
+def forward_step_chat(input_tokens=None, position_ids=None, model: MambaMoEModel = None):
+    """Forward training step.
+
+    Args:
+        data_iterator : Input data iterator
+        model (MambaModel): The GPT Model
+    """
+    args = get_args()
+    # timers = get_timers()
+
+    # Get the batch.
+    # timers('batch-generator', log_level=2).start()
+    global stimer
+    # with stimer(bdata=True):
+    #     tokens, labels, loss_mask, attention_mask, position_ids = get_batch(
+    #         data_iterator)
+    # timers('batch-generator').stop()
+    # print("### rank: {}, input_tokens: {}, shape: {}, position_ids: {}\n".format(torch.distributed.get_rank(), input_tokens, input_tokens.shape, position_ids))
+
+    with stimer:
+        if not mpu.is_pipeline_first_stage():
+            output_tensor = model(input_ids=None, position_ids=position_ids, decoder_input=input_tokens)
+        else:
+            output_tensor = model(input_tokens, position_ids)
+
+    return output_tensor
+
+
 def is_dataset_built_on_rank():
     return (
         mpu.is_pipeline_first_stage() or mpu.is_pipeline_last_stage()
@@ -373,3 +401,5 @@ if __name__ == "__main__":
              ModelType.encoder_or_decoder,
              forward_step,
              args_defaults={'tokenizer_type': 'GPT2BPETokenizer'})
+
+
