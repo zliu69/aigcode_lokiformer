@@ -17,7 +17,7 @@ counts = idx_file.sequence_count
 print('*'*50 + f' 数据总数量: {counts}')
 print("### idx_file document_indices: {}, sequence_lengths: {}\n".format(idx_file.document_indices, idx_file.sequence_lengths))
 inp = '0'
-sample_idx = 0
+sample_idx = counts-1
 while inp != 'q':
     # sample_idx = random.randint(0, counts-1)
     
@@ -44,7 +44,7 @@ while inp != 'q':
         # print("label ids decoding: {}\n".format(tokenizer.decode(label_ids_copy, skip_special_tokens=False)))
     print('*'*50 + f' decoding contents:')
     print(tokenizer.decode(token_ids, skip_special_tokens=False))
-    sample_idx = sample_idx + 1
+    sample_idx = sample_idx - 1
     inp = input('input “q” will be quited, other will continue: ')
 
 # '''

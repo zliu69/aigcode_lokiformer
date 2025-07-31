@@ -282,19 +282,23 @@ def forward_step(
     if parallel_state.is_pipeline_last_stage():
         if not collect_non_loss_data:
             outputs = loss_func(output_tensor)
+            # print("### pp last rank : {}, collect_non_loss_data: {}, outputs: {}\n".format(torch.distributed.get_rank(), collect_non_loss_data, outputs))
             if len(outputs) == 3:
                 output_tensor, num_tokens, loss_reduced = outputs
                 if not config.calculate_per_token_loss:
                     output_tensor /= num_tokens
                     output_tensor /= num_microbatches
+                    # print("### pp last rank : {}, calculate_per_token_loss: {}, output_tensor: {}\n".format(torch.distributed.get_rank(), config.calculate_per_token_loss, output_tensor))
             else:
                 # preserve legacy loss averaging behavior (ie, over the number of microbatches)
                 assert len(outputs) == 2
                 output_tensor, loss_reduced = outputs
                 output_tensor /= num_microbatches
+                # print("### pp last rank : {}, len==2 output_tensor: {}\n".format(torch.distributed.get_rank(), output_tensor))
             forward_data_store.append(loss_reduced)
         else:
             data = loss_func(output_tensor, non_loss_data=True)
+            # print("### pp last rank : {}, collect_non_loss_data: {}, data: {}\n".format(torch.distributed.get_rank(), collect_non_loss_data, data))
             forward_data_store.append(data)
 
     if config.timers is not None:

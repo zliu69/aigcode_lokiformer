@@ -972,6 +972,7 @@ def train_step(forward_step_func, data_iterator,
     if mpu.is_pipeline_last_stage(ignore_virtual=True):
         # Average loss across microbatches.
         loss_reduced = {}
+        # print("### pp last rank: {}, losses_reduced: {}\n".format(torch.distributed.get_rank(), losses_reduced))
         for key in losses_reduced[0].keys():
             numerator = 0
             denominator = 0
@@ -988,6 +989,7 @@ def train_step(forward_step_func, data_iterator,
                     numerator += val
                     denominator += 1
             loss_reduced[key] = numerator / denominator
+        print("### pp last rank: {}, losses_reduced final: {}\n".format(torch.distributed.get_rank(), loss_reduced))
         return loss_reduced, skipped_iter, should_checkpoint, should_exit, exit_code, grad_norm, num_zeros_in_grad
     return {}, skipped_iter, should_checkpoint, should_exit, exit_code, grad_norm, num_zeros_in_grad
 
@@ -1642,6 +1644,8 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
 
         # Run training step.
         args.curr_iteration = iteration
+        if iteration<2: 
+            print("### train step config: {}\n".format(config))
         ft_integration.on_training_step_start()
         loss_dict, skipped_iter, should_checkpoint, should_exit, exit_code, grad_norm, num_zeros_in_grad = \
             train_step(forward_step_func,

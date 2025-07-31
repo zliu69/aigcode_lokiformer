@@ -26,6 +26,15 @@ from megatron.training.tokenizer import build_tokenizer
 from megatron.training.arguments import _add_tokenizer_args
 from megatron.core.datasets import indexed_dataset
 
+exclude_source = [
+    "通义",
+    "Qwen",
+    "qwen",
+    "阿里",
+    "阿里云",
+    "Alibaba",
+    "tongyi"
+]
 
 # https://stackoverflow.com/questions/33139531/preserve-empty-lines-with-nltks-punkt-tokenizer
 class CustomLanguageVars(PunktLanguageVars):
@@ -104,7 +113,10 @@ class Encoder(object):
                 sentence_lens.append(len(sentence_ids))
                 # sentence = ""
                 for turn in session:
-                    if turn["from"] == "human":
+                    for ex_k in exclude_source:
+                        if ex_k in turn["value"]:
+                            return {}, {}, 0
+                    if turn["from"] == "human": 
                         role = "user"
                         sentence = "<|im_start|>{}\n{}<|im_end|>\n".format(role, turn["value"])
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
@@ -150,6 +162,8 @@ class Encoder(object):
         ids[key] = full_ids + label_ids
         sentence_lens[-1] = sentence_lens[-1] + sentence_lens[-1]
         lens[key] = sentence_lens
+        if lens[key][-1] > 4097 * 2:
+            return {}, {}, 0
         return ids, lens, len(json_line)
 
 

@@ -126,7 +126,7 @@ if __name__ == "__main__":
     print_rank_0("WARNING: Forcing exit_on_missing_checkpoint to True for text "
                  "generation.")
     args.exit_on_missing_checkpoint = True
-    args.max_gen_len = 3072
+    args.max_gen_len = 2048
     # # args.test_data_dir = "/sharedata/zimoliu/code/UltraEval/datasets/mmlu/data/"
     # args.test_data_dir = "/sharedata/zimoliu/code/UltraEval/datasets/cmmlu/data/"
     # # args.test_data_dir = "/sharedata/zimoliu/code/UltraEval/datasets/ceval/data/"
@@ -171,7 +171,7 @@ if __name__ == "__main__":
             user_input_format = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n".format(user_input)
             try:
                 prompts_plus_generations, prompts_plus_generations_segments, \
-            output_log_probs, tokens, _ = generate_and_post_process(model, prompts=[user_input_format], temperature=0.95, top_p_sampling=0.7, tokens_to_generate=args.max_gen_len, add_BOS=False, data_parallel=True)
+            output_log_probs, tokens, _ = generate_and_post_process(model, prompts=[user_input_format],  temperature=1.0, top_p_sampling=0.8,  tokens_to_generate=args.max_gen_len, add_BOS=False, data_parallel=True)
                 print("### Output rank: {},\nprompts_plus_generations: {},\nprompts_plus_generations_segments: {},\noutput_log_probs: {},\ntokens: {}".format(torch.distributed.get_rank(), prompts_plus_generations, prompts_plus_generations_segments, output_log_probs, tokens))
                 print("### token len: {}\n".format(len(tokens[-1])))
                 print("[Output]: {}\n".format(prompts_plus_generations[-1].rsplit("<|im_start|>assistant", 1)[-1].strip("<|im_end|>")))
@@ -179,7 +179,7 @@ if __name__ == "__main__":
                 pass
         else:
             try:
-                generate_and_post_process(model, prompts=None, temperature=0.95, top_p_sampling=0.7, tokens_to_generate=args.max_gen_len, data_parallel=True)
+                generate_and_post_process(model, prompts=None, temperature=1.0, top_p_sampling=0.8, tokens_to_generate=args.max_gen_len, data_parallel=True)
             except ValueError as ve:
                 pass
     ### mmlu、cmmlu、ceval ppl 选择选项测试
