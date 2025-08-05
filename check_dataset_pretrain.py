@@ -19,7 +19,7 @@ print("### idx_file document_indices: {}, sequence_lengths: {}\n".format(idx_fil
 inp = '0'
 sample_idx = 0
 while inp != 'q':
-    # sample_idx = random.randint(0, counts-1)
+    sample_idx = random.randint(0, counts-1)
     
     token_ids = mmap_file.read(idx_file.dtype, idx_file.sequence_lengths[sample_idx], idx_file.sequence_pointers[sample_idx])
     print('*'*50 + f' sample_idx: {sample_idx}' + ' / ' + f'{counts}')
@@ -44,7 +44,7 @@ while inp != 'q':
         # print("label ids decoding: {}\n".format(tokenizer.decode(label_ids_copy, skip_special_tokens=False)))
     print('*'*50 + f' decoding contents:')
     print(tokenizer.decode(token_ids, skip_special_tokens=False))
-    sample_idx = sample_idx + 1
+    # sample_idx = sample_idx + 1
     inp = input('input “q” will be quited, other will continue: ')
 
 # '''

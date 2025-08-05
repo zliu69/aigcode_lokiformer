@@ -37,6 +37,7 @@ class LanguageModule(MegatronModule):
             env_variable_name: str, expected_value: int, attn_type: AttnBackend
         ) -> None:
             current_value = os.getenv(env_variable_name)
+            # print("### check_and_set_env_variable env_variable_name: {}, attn_type: {}, current_value: {}, expected_value: {}\n".format(env_variable_name, attn_type, current_value, expected_value))
             assert current_value is None or current_value == str(
                 expected_value
             ), f'{env_variable_name} set to {current_value}, but expected {expected_value} for attention backend type {attn_type.name}. unset NVTE_FLASH_ATTN, NVTE_FUSED_ATTN and NVTE_UNFUSED_ATTN. Use the --attention-backend argument if you want to choose between (flash/fused/unfused/auto/local). Default is auto.'
@@ -53,6 +54,7 @@ class LanguageModule(MegatronModule):
         elif self.config.attention_backend == AttnBackend.fused:
             check_and_set_env_variable("NVTE_FLASH_ATTN", 0, AttnBackend.fused)
             check_and_set_env_variable("NVTE_FUSED_ATTN", 1, AttnBackend.fused)
+            # print("### set NVTE_FUSED_ATTN = 1 : {}\n".format(os.getenv("NVTE_FUSED_ATTN")))
             check_and_set_env_variable("NVTE_UNFUSED_ATTN", 0, AttnBackend.fused)
         elif self.config.attention_backend == AttnBackend.unfused:
             check_and_set_env_variable("NVTE_FLASH_ATTN", 0, AttnBackend.unfused)
@@ -63,6 +65,7 @@ class LanguageModule(MegatronModule):
             check_and_set_env_variable("NVTE_FUSED_ATTN", 1, AttnBackend.auto)
             check_and_set_env_variable("NVTE_UNFUSED_ATTN", 1, AttnBackend.auto)
 
+        # print("### finally set NVTE_FUSED_ATTN = 1 : {}\n".format(os.getenv("NVTE_FUSED_ATTN")))
     def compute_language_model_loss(self, labels: Tensor, logits: Tensor) -> Tensor:
         """Computes the language model loss (Cross entropy across vocabulary)
 

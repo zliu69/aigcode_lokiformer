@@ -191,7 +191,7 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000_chat"
+EXP_NAME="jamba_60B_k_v6_1node_pp8_ep1_official_ckpt38000_chat"
 GROUP_NAME="jamba_fp8_stage_annealing_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
