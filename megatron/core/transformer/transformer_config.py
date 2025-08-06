@@ -431,6 +431,27 @@ class TransformerConfig(ModelParallelConfig):
     hybrid_mlp_moe: bool = False
     """Enable hybrid mlp & moe in hybrid mamba."""
 
+    ####################
+    # ParScale related
+    ####################
+    parscale_n: int = 1
+    """Number of parallel scales in ParScale. Default is 1 (no ParScale)."""
+
+    parscale_use_conv: bool = False
+    """Whether to use conv in ParScale."""
+
+    parscale_gate_conv_type: str = "none"
+    """Type of gated convolution to use in ParScale. Options: 'none', 'simple', 'context_aware', 'multi_head', 'adaptive'."""
+
+    parscale_gate_conv_heads: int = 4
+    """Number of heads for multi-head gated convolution in ParScale."""
+
+    parscale_attn_smooth: float = 0.2
+    """Smoothing factor for ParScale attention aggregation. Default is 0.0 (no smoothing)."""
+
+    parscale_prefix: bool = False
+    """Whether to use prefix in ParScale."""
+
     ##################
     # Context Parallel
     ##################

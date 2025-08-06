@@ -2400,6 +2400,21 @@ def _add_moe_args(parser):
                        help='Number of convolution step.')
     group.add_argument('--use-kv-compressed-in-routing', action='store_true',
                        help='Enable kv compressed for router, only support for mla self attention.')
+
+
+    # ParScale
+    group.add_argument('--parscale-n', type=int, default=1,
+                       help='Number of parallel scales in ParScale. Default is 1 (no ParScale).')
+    group.add_argument('--parscale-use-conv', action='store_true',
+                       help='Whether to use conv in ParScale.')
+    group.add_argument('--parscale-gate-conv-type', type=str, default="none",
+                       help='Type of gated convolution to use in ParScale. Options: "none", "simple", "context_aware", "multi_head", "adaptive".')
+    group.add_argument('--parscale-prefix', action='store_true',
+                       help='Whether to use prefix in ParScale.')
+    group.add_argument('--parscale-attn-smooth', type=float, default=0.2,
+                       help='Smoothing factor for ParScale attention aggregation. Default is 0.0 (no smoothing).')
+    group.add_argument('--parscale-gate-conv-heads', type=int, default=4,
+                       help='Number of heads for multi-head gated convolution in ParScale.')
     
     # Knowledge block
     group.add_argument('--use-knowledge-block', action='store_true',

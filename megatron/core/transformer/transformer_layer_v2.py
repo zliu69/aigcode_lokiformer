@@ -16,7 +16,7 @@ from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.utils import make_viewless_tensor
-
+from megatron.core.transformer.multi_head_gated_conv1d import MultiHeadGatedConv1d
 from megatron.core.transformer.multi_latent_attention_v2 import (
     MLASelfAttentionV2,
     # MLASelfAttentionSubmodules,
@@ -272,7 +272,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
         self.layer_number = layer_number + get_transformer_layer_offset_v2(self.config)
         self.hidden_dropout = config.hidden_dropout if hidden_dropout is None else hidden_dropout
 
-        # [Module 0: Input Conv] Optional Conv on the input data
+               # [Module 0: Input Conv] Optional Conv on the input data
         if (self.config.input_conv_freq 
             and (
                     (self.layer_number > self.config.input_conv_start_layer_idx
@@ -281,34 +281,52 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
                 )
             ):
             with tensor_parallel.get_cuda_rng_tracker().fork():
-                self.conv1d = torch.nn.Conv1d(
-                    # in_channels=conv_dim,
-                    # out_channels=conv_dim,
-                    # bias=conv_bias,
-                    # kernel_size=d_conv,
-                    # groups=conv_dim,
-                    # padding=d_conv - 1,
-                    in_channels=self.config.hidden_size,
-                    out_channels=self.config.hidden_size,
-                    #   * self.config.n_heads,
+                if self.config.input_conv_type == "multi_head_gated":
+                    # 使用多头门控卷积
+                    self.conv1d = MultiHeadGatedConv1d(
+                        in_channels=self.config.hidden_size,
+                        out_channels=self.config.hidden_size,
+                        kernel_size=self.config.conv_attention_kernel_size,
+                        num_heads=self.config.input_conv_num_heads,
+                        padding=self.config.conv_attention_kernel_size - 1,
+                        bias=self.config.use_conv_bias,
+                        causal=True,
+                    )
+                else:
+                    # 使用标准卷积
+                    self.conv1d = torch.nn.Conv1d(
+                        in_channels=self.config.hidden_size,
+                        out_channels=self.config.hidden_size,
+                        bias=self.config.use_conv_bias,
+                        kernel_size=self.config.conv_attention_kernel_size,
+                        groups=self.config.num_attention_heads,
+                        padding=self.config.conv_attention_kernel_size - 1,
+                        device=torch.cuda.current_device(),
+                        dtype=config.params_dtype,
+                    )
 
-                    bias=self.config.use_conv_bias,
-                    kernel_size=self.config.conv_attention_kernel_size,
-                    # groups=self.config.d_model,
-                    groups = self.config.num_attention_heads,
-                    padding=self.config.conv_attention_kernel_size - 1,
-                    device=torch.cuda.current_device(),
-                    dtype=config.params_dtype,
-                )
-                # setattr(self.conv1d.weight, 'tensor_model_parallel', True)
-                # if self.config.use_conv_bias:
-                #     setattr(self.conv1d.bias, 'tensor_model_parallel', True)
-
+                # 初始化权重
                 if self.config.input_conv_init is not None:
-                    torch.nn.init.uniform_(self.conv1d.weight, -self.config.input_conv_init, self.config.input_conv_init)
+                    if self.config.input_conv_type == "multi_head_gated":
+                        # 多头门控卷积的初始化在类内部已经处理
+                        pass
+                    else:
+                        torch.nn.init.uniform_(self.conv1d.weight, -self.config.input_conv_init, self.config.input_conv_init)
 
         else:
             self.conv1d = None
+
+
+
+        # Convolution for attention input.
+        if self.conv1d:
+            if self.config.input_conv_type == "multi_head_gated":
+               
+                hidden_states = self.conv1d(hidden_states.permute(1, 2, 0)).permute(2, 0, 1).contiguous()
+            else:
+                
+                hidden_states = self.conv1d(hidden_states.permute(1, 2, 0))[:, :, :-(self.config.conv_attention_kernel_size - 1)].permute(2, 0, 1).contiguous()
+            #    print("### conv1d output: {}\n".format(hidden_states))
 
         # [Module 1: Input Layernorm] Optional Layernorm on the input data
         # TODO: add pytorch only layernorm
