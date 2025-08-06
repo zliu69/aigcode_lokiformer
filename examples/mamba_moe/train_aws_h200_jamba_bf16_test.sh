@@ -38,9 +38,14 @@ export CUDA_HOME=/usr/local/cuda
 export CUDNN_PATH=/usr
 export CXX=/usr/bin/g++
 export PATH=$CUDA_PATH/bin:$PATH
-sysctl -w fs.file-max=102400
-ulimit -n 65536
-sysctl -w vm.max_map_count=262144
+if command -v sysctl >/dev/null 2>&1; then
+    sudo sysctl -w fs.file-max=102400 2>/dev/null || true
+    sudo sysctl -w vm.max_map_count=262144 2>/dev/null || true
+fi
+
+# 尝试设置 ulimit，如果失败则忽略
+ulimit -n 65536 2>/dev/null || true
+
 MODEL_SCALE="60b"
 case "${MODEL_SCALE}" in
     "356M")
@@ -95,7 +100,7 @@ case "${MODEL_SCALE}" in
         ;;
     "60b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        CONTEXT_PARALLEL_SIZE=2
+        CONTEXT_PARALLEL_SIZE=1
         EXPERT_MODEL_PARALLEL_SIZE=2
         PIPELINE_MODEL_PARALLEL_SIZE=2
         NUM_LAYERS=8
@@ -233,17 +238,23 @@ export NNODES=$NUM_NODES
 export WORLD_SIZE=$WORLD_SIZE
 
 
-PROJECT_DIR="jamba_aws_b200_test"
-EXP_NAME="jamba_aws_h200_test_v1"
-GROUP_NAME="jamba_aws_b200_test"
+# PROJECT_DIR="jamba_aws_b200_test"
+# EXP_NAME="jamba_aws_h200_test_v1"
+# GROUP_NAME="jamba_aws_b200_test"
+# LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
+
+
+PROJECT_DIR="MambaTest"
+EXP_NAME="dzw_gpt_0.5B_stage3_base_lr0.2_mbs1"
+GROUP_NAME="MambaTest"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
 # CHECKPOINT_DIR="./checkpoints/${EXP_NAME}"
-CHECKPOINT_SAVE_DIR="/sharedata/zimoliu/ckpts/${EXP_NAME}"
+CHECKPOINT_SAVE_DIR="/sharedata/dzw/ckpts/${EXP_NAME}"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/code/previous_ckpt/jamba_60B_fp8_e4m3_tev21_official_mbs4_gpu256_continue_from_te_ckpt9000_v2"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/code/previous_ckpt/jamba_60B_long_context_test_32k_cp2_pp4_ep4_v2"
-CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/${EXP_NAME}"
+CHECKPOINT_LOAD_DIR="/sharedata/dzw/ckpts/${EXP_NAME}"
 # CHECKPOINT_LOAD_DIR="./checkpoints/jamba_60B_te_2node_pp2_ep8_official_ckpt0"
 
 # "./checkpoints/${EXP_NAME}"
@@ -259,9 +270,9 @@ mkdir -p ${WANDB_DIR}
 # export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 
-# SEQ_LEN=4096
+SEQ_LEN=4096
 # SEQ_LEN=65536
-SEQ_LEN=16384
+# SEQ_LEN=16384
 TRAIN_SAMPLES=168000  # 200b tokens
 LR_WARMUP_SAMPLES=1600
 LR_DECAY_SAMPLES=166400  # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
@@ -406,7 +417,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 1
+    --micro-batch-size 4
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256
@@ -487,7 +498,7 @@ DATA_ARGS=(
 )
 
 EVAL_AND_LOGGING_ARGS=(
-    --log-interval 10
+    --log-interval 5
     --save-interval 25000000
     --eval-interval 25000000
     --save $CHECKPOINT_SAVE_DIR 
@@ -500,11 +511,11 @@ EVAL_AND_LOGGING_ARGS=(
     # --timing-log-level 2
     --log-throughput
     --log-params-norm
-    --wandb-project $PROJECT_DIR
-    --wandb-exp-name $EXP_NAME
-    --wandb-entity liuzimo22
-    --wandb-group $GROUP_NAME
-    --wandb-save-dir $WANDB_DIR
+    # --wandb-project $PROJECT_DIR
+    # --wandb-exp-name $EXP_NAME
+    # --wandb-entity liuzimo22
+    # --wandb-group $GROUP_NAME
+    # --wandb-save-dir $WANDB_DIR
 )
 
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"  

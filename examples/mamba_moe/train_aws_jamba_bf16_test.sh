@@ -216,10 +216,9 @@ export NODE_RANK=$NODE_RANK
 export NNODES=$NUM_NODES
 export WORLD_SIZE=$WORLD_SIZE
 
-
-PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_7B_sft_test_cp2_pp2_ep2_v2"
-GROUP_NAME="jamba_cp_test"
+PROJECT_DIR="MambaTest"
+EXP_NAME="dzw_gpt_0.5B_stage3_base_lr0.2_mbs1"
+GROUP_NAME="MambaTest"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
@@ -480,11 +479,11 @@ EVAL_AND_LOGGING_ARGS=(
     # --timing-log-level 2
     --log-throughput
     --log-params-norm
-    --wandb-project $PROJECT_DIR
-    --wandb-exp-name $EXP_NAME
-    --wandb-entity liuzimo22
-    --wandb-group $GROUP_NAME
-    --wandb-save-dir $WANDB_DIR
+    # --wandb-project $PROJECT_DIR
+    # --wandb-exp-name $EXP_NAME
+    # --wandb-entity yteam
+    # --wandb-group $GROUP_NAME
+    # --wandb-save-dir $WANDB_DIR
 )
 
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"  
