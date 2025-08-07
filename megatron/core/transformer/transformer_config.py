@@ -452,6 +452,9 @@ class TransformerConfig(ModelParallelConfig):
     parscale_prefix: bool = False
     """Whether to use prefix in ParScale."""
 
+
+    
+
     ##################
     # Context Parallel
     ##################

@@ -455,3 +455,65 @@ class AdaptiveGatedConv1d(nn.Module):
                         nn.init.kaiming_uniform_(conv.weight, a=math.sqrt(5))
                         if conv.bias is not None:
                             nn.init.zeros_(conv.bias)
+
+
+                            ====== ParScale 输出聚合 ======
+    if getattr(self.config, "parscale_n", 1) &gt; 1:
+        n_parscale = self.config.parscale_n
+        h = self.config.hidden_size
+        s, nb, _ = hidden_states.shape
+        b = nb // n_parscale
+        # [s, n_parscale*b, h] -&gt; [s, b, n_parscale, h]
+        hidden_states = hidden_states.view(s, b, n_parscale, h)
+        # 动态加权
+        if not hasattr(self, "parscale_aggregate_layer"):
+            self.parscale_aggregate_layer = torch.nn.Sequential(
+                torch.nn.Linear(n_parscale * h, h),
+                torch.nn.SiLU(),
+                torch.nn.Linear(h, n_parscale)
+            ).to(hidden_states.device, dtype=hidden_states.dtype)
+        # [s, b, n_parscale, h] -&gt; [s, b, n_parscale*h]
+        hs_flat = hidden_states.reshape(s, b, n_parscale * h)
+        attn = torch.softmax(self.parscale_aggregate_layer(hs_flat), dim=-1)  # [s, b, n_parscale]
+        attn = attn.unsqueeze(-1)  # [s, b, n_parscale, 1]
+        if getattr(self.config, "parscale_attn_smooth", 0.0) != 0.0:
+            attn = attn * (1 - self.config.parscale_attn_smooth) + (self.config.parscale_attn_smooth / n_parscale)
+        # 加权求和
+        hidden_states = (hidden_states * attn).sum(dim=2)  # [s, b, h]       
+         # ====== ParScale 输入扩展 ======
+    if getattr(self.config, "parscale_n", 1) &gt; 1:
+        n_parscale = self.config.parscale_n
+        s, b, h = hidden_states.shape
+        outs = [hidden_states]  # 第一份原始
+        for conv in self.parscale_convs:
+            k = conv.kernel_size[0]
+            x = hidden_states.permute(1, 2, 0)  # [b, h, s]
+            x_padded = torch.nn.functional.pad(x, (k-1, 0))  # 右侧padding k-1
+            y = conv(x_padded)  # [b, h, s]
+            y = y.permute(2, 0, 1)  # [s, b, h]
+            outs.append(y)
+        hidden_states = torch.cat(outs, dim=1)  # [s, n*b, h]
+        # attention_mask/context 同步扩展
+        if attention_mask is not None:
+            attention_mask = repeat(attention_mask, "a b s1 s2 -&gt; a (n_parscale b) s1 s2", n_parscale=n_parscale)
+        if context is not None:
+            context = torch.cat([context] * n_parscale, dim=1)
+        if context_mask is not None:
+            context_mask = repeat(context_mask, "a b s1 s2 -&gt; a (n_parscale b) s1 s2", n_parscale=n_parscale)
+    # ====== ParScale 输入扩展结束 ======
+    # ====== ParScale 输入扩展 ======
+    self.parscale_n = getattr(self.config, "parscale_n", 1)
+    self.parscale_convs = None
+    if self.parscale_n &gt; 1:
+        h = self.config.hidden_size
+        self.parscale_convs = nn.ModuleList([
+            nn.Conv1d(
+                in_channels=h, out_channels=h, kernel_size=k, padding=0, bias=True
+            ) for k in range(2, self.parscale_n + 1)
+        ])
+        for conv in self.parscale_convs:
+            nn.init.kaiming_uniform_(conv.weight, a=math.sqrt(5))
+            if conv.bias is not None:
+                nn.init.zeros_(conv.bias)
+    # ====== ParScale 输入扩展结束 ======
+    # ====== ParScale 输出聚合结束 ======

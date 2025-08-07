@@ -37,6 +37,8 @@ export CUDA_HOME=/usr/local/cuda
 export CUDNN_PATH=/usr
 export CXX=/usr/bin/g++
 export PATH=$CUDA_PATH/bin:$PATH
+
+
 source /home/aigc/zimoliu/miniforge3/bin/activate
 conda activate torch26_te24_cu126
 sysctl -w fs.file-max=102400
@@ -138,7 +140,7 @@ TOKENIZER_PATH="/workspace/zimoliu/models/Qwen2.5-1.5B-Instruct-tokenizer"
 export CUDA_DEVICE_MAX_CONNECTIONS=1
 export NCCL_SOCKET_NTHREADS=8
 # export NCCL_IB_SL=1
-export NCCL_IB_DISABLE=1
+export NCCL_IB_DISABLE=0
 export NCCL_TIMEOUT=600 
 # export NCCL_IB_GID_INDEX=3
 # export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -236,6 +238,10 @@ GPT_MODEL_ARGS=(
     --no-create-attention-mask-in-dataloader
 
 
+    # --recompute-activations
+    # --recompute-granularity full
+
+
 )
 
 # MOE_ARGS=(
@@ -253,7 +259,7 @@ GPT_MODEL_ARGS=(
 # )
 
 TRAINING_ARGS=(
-    --micro-batch-size 1
+    --micro-batch-size 16
     --global-batch-size $GLOBAL_BATCH_SIZE
     --train-samples $TRAIN_SAMPLES
     --lr-warmup-samples $LR_WARMUP_SAMPLES
@@ -269,7 +275,7 @@ TRAINING_ARGS=(
     --min-lr 1e-5
     --distributed-backend nccl
     # --use-flash-attn
-    # --transformer-impl local
+    --transformer-impl transformer_engine
     
 
 )
@@ -291,6 +297,7 @@ DATA_ARGS=(
     --data-cache-path $DATACACHE_DIR
     --split 99,1,0
     --dataloader-type cyclic
+    --num-workers 8
     --s3
 )
 
@@ -300,8 +307,8 @@ EVAL_AND_LOGGING_ARGS=(
     --eval-interval 1000
     --save $CHECKPOINT_SAVE_DIR
     --load $LOAD_CHECKPOINT_DIR
-    --eval-iters 32
-    --timing-log-level 1
+    --eval-iters 128
+    --timing-log-level 2
     --timing-log-option minmax
     --tensorboard-dir $TENSORBOARD_DIR
     --log-timers-to-tensorboard

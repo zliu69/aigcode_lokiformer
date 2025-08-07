@@ -18,6 +18,8 @@ from megatron.core.utils import (
     get_model_type,
     get_model_xattn,
 )
+from megatron.training.utils import print_rank_last
+from megatron.training.global_vars import get_args
 
 # Types
 Shape = Union[List[int], torch.Size]
@@ -299,6 +301,17 @@ def forward_step(
 
     if config.timers is not None:
         config.timers('forward-compute').stop()
+        # 不在这里 reset，让 timer 继续累计
+        elapsed = config.timers('forward-compute')._elapsed
+        print_rank_last(f"DEBUG: forward-compute elapsed after stop: {elapsed}")
+        if elapsed > 0:
+            # 计算单个 microbatch 的 TFLOPS
+            from megatron.training.training import num_floating_point_operations
+            args = get_args()
+            micro_batch_size = args.micro_batch_size
+            flops = num_floating_point_operations(args, micro_batch_size)
+            tflops = flops / (elapsed * 1e12 * args.world_size) if elapsed > 0 else 0.0
+            print_rank_last(f"DEBUG: forward-compute TFLOPS: {tflops:.2f}")
 
     # Set the loss scale for the auxiliary loss of the MoE layer.
     # Since we use a trick to do backward on the auxiliary loss, we need to set the scale
@@ -546,6 +559,17 @@ def backward_step(input_tensor, output_tensor, output_tensor_grad, model_type, c
 
     if config.timers is not None:
         config.timers('backward-compute').stop()
+        # 不在这里 reset，让 timer 继续累计
+        elapsed = config.timers('backward-compute')._elapsed
+        print_rank_last(f"DEBUG: backward-compute elapsed after stop: {elapsed}")
+        if elapsed > 0:
+            # 计算单个 microbatch 的 TFLOPS
+            from megatron.training.training import num_floating_point_operations
+            args = get_args()
+            micro_batch_size = args.micro_batch_size
+            flops = num_floating_point_operations(args, micro_batch_size)
+            tflops = flops / (elapsed * 1e12 * args.world_size) if elapsed > 0 else 0.0
+            print_rank_last(f"DEBUG: backward-compute TFLOPS: {tflops:.2f}")
 
     return input_tensor_grad
 

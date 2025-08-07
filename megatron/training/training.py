@@ -1204,13 +1204,36 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
 
         one_logger_utils.track_e2e_metrics(args.log_throughput, throughput)
 
+        # Calculate tokens per second
+        tokens_per_second_per_device = batch_size * args.seq_length / (elapsed_time_per_iteration * args.world_size)
+        
+        # 先获取 timer 值，不 reset
+        forward_elapsed = timers('forward-compute').elapsed(reset=False, barrier=False)
+        backward_elapsed = timers('backward-compute').elapsed(reset=False, barrier=False)
+        
+        # 添加调试信息
+        print_rank_last(f"DEBUG: forward_elapsed: {forward_elapsed}, backward_elapsed: {backward_elapsed}")
+        print_rank_last(f"DEBUG: log_interval: {args.log_interval}")
+        
+        # 计算log_interval内的forward和backward平均时间（秒）
+        forward_time = forward_elapsed / args.log_interval
+        backward_time = backward_elapsed / args.log_interval
+        
+        # 计算forward和backward的TFLOPS
+        forward_tflops = num_floating_point_operations(args, batch_size) / (forward_time * 1e12 * args.world_size) if forward_time > 0 else 0.0
+        backward_tflops = num_floating_point_operations(args, batch_size) / (backward_time * 1e12 * args.world_size) if backward_time > 0 else 0.0
+
         if args.log_timers_to_tensorboard:
             if writer:
                 writer.add_scalar('iteration-time',
                                   elapsed_time_per_iteration, iteration)
+                writer.add_scalar('tokens_per_second_per_device', tokens_per_second_per_device, iteration)
+                #writer.add_scalar('forward_backward_time_ms', forward_backward_time * 1000.0, iteration)
             if wandb_writer:
                 wandb_writer.log({'iteration-time': elapsed_time_per_iteration},
                                  iteration)
+                wandb_writer.log({'tokens_per_second_per_device': tokens_per_second_per_device}, iteration)
+                #wandb_writer.log({'forward_backward_time_ms': forward_backward_time * 1000.0}, iteration)
         log_string = f" [{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}]"
         log_string += ' iteration {:8d}/{:8d} |'.format(
             iteration, args.train_iters)
@@ -1221,11 +1244,16 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
                 args.skipped_train_samples)
         log_string += ' elapsed time per iteration (ms): {:.1f} |'.format(
             elapsed_time_per_iteration * 1000.0)
+        log_string += f' tokens per second per device: {tokens_per_second_per_device:.1f} |'
+        log_string += f' forward time (ms): {forward_time * 1000.0:.1f} | forward TFLOPS: {forward_tflops:.2f} |'
+        log_string += f' backward time (ms): {backward_time * 1000.0:.1f} | backward TFLOPS: {backward_tflops:.2f} |'
+        
+        # 获取累计时间后，reset timer 为下一个 log_interval 做准备
+        timers('forward-compute').elapsed(reset=True, barrier=False)
+        timers('backward-compute').elapsed(reset=True, barrier=False)
+
         if args.log_throughput:
             log_string += f' throughput per GPU (TFLOP/s/GPU): {throughput:.1f} |'
-             # Calculate tokens per second
-             # check if it need to devide args.world_size
-            tokens_per_second_per_device = batch_size * args.seq_length / (elapsed_time_per_iteration * args.world_size)
             if args.log_timers_to_tensorboard:
                 if writer:
                     writer.add_scalar('throughput', throughput, iteration)

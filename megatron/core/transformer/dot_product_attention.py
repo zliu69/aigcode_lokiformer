@@ -16,8 +16,6 @@ import triton
 import triton.language as tl
 import logging
 from functools import lru_cache
-from megatron.core.transformer.kv_shift_kenel import fused_qdd_attn
-from megatron.core.transformer.kv_shift_op import kv_shift_triton_op
 from transformers.cache_utils import DynamicCache
 from einops import repeat
 
@@ -118,7 +116,7 @@ class DotProductAttention(MegatronModule):
             dynamic_squeeze_ratio = 1
 
 
-        if self.config.adphead:
+        if getattr(self.config, "adphead", False):
             self.dyn_w_proj_q = DynamicWeightProjection(
                 config=self.config,
                 num_groups=self.num_query_groups_per_partition,
@@ -131,11 +129,11 @@ class DotProductAttention(MegatronModule):
             self.alpha1 = nn.Parameter(torch.empty(1, dtype=dtype, device=device))
             self.alpha1.data.fill_(1.0)
 
-        if self.config.kv_shift:
+        if getattr(self.config, "kv_shift", False):
             self.kv_shift = kv_shift(self.num_attention_heads_per_partition, dtype).to(device)
 
         # Initialize ParScale prefix parameters if enabled
-        if self.parscale_n &gt; 1 and getattr(self.config, "parscale_prefix", False):
+        if self.parscale_n > 1 and getattr(self.config, "parscale_prefix", False):
             device = torch.cuda.current_device() if torch.cuda.is_available() else 'cpu'
             dtype = torch.bfloat16 if self.config.bf16 else torch.float16 if self.config.fp16 else torch.float32
             
@@ -195,7 +193,7 @@ class DotProductAttention(MegatronModule):
 
         # attn_mask_type is not used.
 
-        if self.num_attention_heads_per_partition // self.num_query_groups_per_partition &gt; 1:
+        if self.num_attention_heads_per_partition // self.num_query_groups_per_partition > 1:
             key = key.repeat_interleave(
                 self.num_attention_heads_per_partition // self.num_query_groups_per_partition, dim=2
             )
@@ -203,14 +201,14 @@ class DotProductAttention(MegatronModule):
                 self.num_attention_heads_per_partition // self.num_query_groups_per_partition, dim=2
             )
 
-        if self.config.adphead and self.layer_number % 2 == 0:
+        if getattr(self.config, "adphead", False) and self.layer_number % 2 == 0:
             pre_qdd = self.dyn_w_proj_q(query)[0]
 
-        if self.config.kv_shift and self.layer_number % 2 == 0:
+        if getattr(self.config, "kv_shift", False) and self.layer_number % 2 == 0:
             key, value = self.kv_shift(key, value)
 
         # ====== ParScale prefix 处理 ======
-        if self.parscale_n &gt; 1 and getattr(self.config, "parscale_prefix", False):
+        if self.parscale_n > 1 and getattr(self.config, "parscale_prefix", False):
             # Get current batch size from key tensor
             _, current_batch_size, nh, hd = key.size()
             
@@ -297,7 +295,7 @@ class DotProductAttention(MegatronModule):
         # simple strides to extract the queries.
         query = query.reshape(output_size[2], output_size[0] * output_size[1], -1)
         # # [sk, b, np, hn] -&gt; [sk, b * np, hn]
-        key = key.view(output_size[3], output_size[0] * output_size[1], -1)
+        key = key.reshape(output_size[3], output_size[0] * output_size[1], -1)
 
         # preallocting input tensor: [b * np, sq, sk]
         matmul_input_buffer = parallel_state.get_global_memory_buffer().get_tensor(
@@ -316,7 +314,7 @@ class DotProductAttention(MegatronModule):
         # # change view to [b, np, sq, sk]
         attention_scores = matmul_result.view(*output_size)
 
-        if self.config.adphead and self.layer_number % 2 == 0:
+        if getattr(self.config, "adphead", False) and self.layer_number % 2 == 0:
             attention_scores = self.alpha1 * _apply_dynamic_weights_with_norm(attention_scores, pre_qdd) + attention_scores
         # ===========================
         # Attention probs and dropout
@@ -334,9 +332,7 @@ class DotProductAttention(MegatronModule):
         else:
             attention_probs = self.attention_dropout(attention_probs)
 
-        if torch.rand(1).item() &lt; 0.01: 
-            print("attn mean:", attention_probs.mean().item(), "std:", attention_probs.std().item(), "min:", attention_probs.min().item(), "max:", attention_probs.max().item())
-
+ 
         # =========================
         # Context layer. [sq, b, hp]
         # =========================
@@ -363,7 +359,7 @@ class DotProductAttention(MegatronModule):
         context = context.permute(2, 0, 1, 3).contiguous()
 
         # ====== ParScale prefix 移除 ======
-        if self.parscale_n &gt; 1 and getattr(self.config, "parscale_prefix", False):
+        if self.parscale_n > 1 and getattr(self.config, "parscale_prefix", False):
             # Remove prefix tokens from context output
             context = context[self.parscale_n_tokens:, :, :, :]  # [seq_len, batch, num_heads, head_dim]
         # ====== ParScale prefix 移除结束 ======
@@ -427,7 +423,7 @@ class DynamicWeightProjection(nn.Module):
             # self.qkw.normal_(mean=0, std=qkw_std)
             self.dd_w.normal_(mean=0, std=dd_std)
 
-    def forward(self, x: torch.Tensor, seq_k_dim = None) -&gt; tuple:
+    def forward(self, x: torch.Tensor, seq_k_dim = None) -> tuple:
         s, b, h, d = x.shape
         g = self.num_groups
         nhg = self.num_heads_per_group  # h = g * nhg
@@ -462,7 +458,7 @@ class DynamicWeightProjection(nn.Module):
         # pre_qw2, post_qw2 = w2_perm.unbind(3)
 
         # 计算动态权重
-        dd = torch.einsum('sbgnd,dgk-&gt;sbgk', x_group, self.dd_w)
+        dd = torch.einsum('sbgnd,dgk->sbgk', x_group, self.dd_w)
         dd = self.dd_norm(dd)
         dd = self.dd_activation(dd)
         dd = dd.reshape(s, b, h, 1).permute(1, 0, 2, 3)
