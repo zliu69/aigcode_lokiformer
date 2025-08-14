@@ -241,6 +241,12 @@ GPT_MODEL_ARGS=(
     # --recompute-activations
     # --recompute-granularity full
 
+    --parscale-n 2
+    --parscale-use-conv
+    --parscale-gate-conv-type multi_head
+    --parscale-gate-conv-heads 4
+    --parscale-attn-smooth 0.2
+
 
 )
 
@@ -259,7 +265,7 @@ GPT_MODEL_ARGS=(
 # )
 
 TRAINING_ARGS=(
-    --micro-batch-size 16
+    --micro-batch-size 8
     --global-batch-size $GLOBAL_BATCH_SIZE
     --train-samples $TRAIN_SAMPLES
     --lr-warmup-samples $LR_WARMUP_SAMPLES

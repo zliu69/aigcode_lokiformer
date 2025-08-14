@@ -1208,16 +1208,17 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         tokens_per_second_per_device = batch_size * args.seq_length / (elapsed_time_per_iteration * args.world_size)
         
         # 先获取 timer 值，不 reset
-        forward_elapsed = timers('forward-compute').elapsed(reset=False, barrier=False)
-        backward_elapsed = timers('backward-compute').elapsed(reset=False, barrier=False)
+        forward_elapsed = timers('forward-compute')._elapsed
+        backward_elapsed = timers('backward-compute')._elapsed
         
         # 添加调试信息
         print_rank_last(f"DEBUG: forward_elapsed: {forward_elapsed}, backward_elapsed: {backward_elapsed}")
         print_rank_last(f"DEBUG: log_interval: {args.log_interval}")
         
-        # 计算log_interval内的forward和backward平均时间（秒）
-        forward_time = forward_elapsed / args.log_interval
-        backward_time = backward_elapsed / args.log_interval
+        # 计算一个 iteration 的 forward 和 backward 时间（秒）
+        # 这些是累积时间，所以直接使用
+        forward_time = forward_elapsed
+        backward_time = backward_elapsed
         
         # 计算forward和backward的TFLOPS
         forward_tflops = num_floating_point_operations(args, batch_size) / (forward_time * 1e12 * args.world_size) if forward_time > 0 else 0.0
@@ -1249,8 +1250,8 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         log_string += f' backward time (ms): {backward_time * 1000.0:.1f} | backward TFLOPS: {backward_tflops:.2f} |'
         
         # 获取累计时间后，reset timer 为下一个 log_interval 做准备
-        timers('forward-compute').elapsed(reset=True, barrier=False)
-        timers('backward-compute').elapsed(reset=True, barrier=False)
+        timers('forward-compute').reset()
+        timers('backward-compute').reset()
 
         if args.log_throughput:
             log_string += f' throughput per GPU (TFLOP/s/GPU): {throughput:.1f} |'
@@ -1880,8 +1881,8 @@ def evaluate(forward_step_func,
                 print_rank_0(f'Evaluating iter {iteration}/{args.eval_iters}')
 
             forward_backward_func = get_forward_backward_func()
-            # Don't care about timing during evaluation
-            config.timers = None
+            # Enable timing during evaluation for latency measurement
+            # config.timers = None
             ft_integration.on_eval_step_start()
             loss_dicts = forward_backward_func(
                 forward_step_func=forward_step_func,
@@ -1894,6 +1895,21 @@ def evaluate(forward_step_func,
                 forward_only=True)
             ft_integration.on_eval_step_end()
             config.timers = get_timers()
+            
+            # 计算 evaluate latency
+            if config.timers is not None:
+                # 先获取时间，不重置
+                forward_time = config.timers('forward-compute').elapsed()
+                batch_size = args.micro_batch_size * args.data_parallel_size * eval_num_microbatches
+                tokens_per_second = batch_size * args.seq_length / forward_time if forward_time > 0 else 0.0
+                latency_per_token = forward_time / (batch_size * args.seq_length) if batch_size * args.seq_length > 0 else 0.0
+                
+                print_rank_last(f"EVAL_LATENCY: iter={iteration}, forward_time={forward_time:.4f}s, "
+                              f"tokens_per_second={tokens_per_second:.1f}, "
+                              f"latency_per_token={latency_per_token*1000:.2f}ms")
+                
+                # 获取时间后，重置 timer 为下一个 iteration 做准备
+                config.timers('forward-compute').reset()
 
             # Empty unused memory
             if args.empty_unused_memory_level >= 1:
@@ -2225,6 +2241,18 @@ def evaluate_and_print_results(prefix, forward_step_func,
 
     if process_non_loss_data_func is not None and writer and is_last_rank():
         process_non_loss_data_func(collected_non_loss_data, iteration, writer)
+
+    # 添加 evaluate latency 统计
+    if config.timers is not None:
+        total_eval_time = config.timers('evaluate').elapsed()
+        total_tokens = args.eval_iters * args.global_batch_size * args.seq_length
+        avg_tokens_per_second = total_tokens / total_eval_time if total_eval_time > 0 else 0.0
+        avg_latency_per_token = total_eval_time / total_tokens if total_tokens > 0 else 0.0
+        
+        print_rank_last(f"EVAL_SUMMARY: total_time={total_eval_time:.2f}s, "
+                       f"total_tokens={total_tokens}, "
+                       f"avg_tokens_per_second={avg_tokens_per_second:.1f}, "
+                       f"avg_latency_per_token={avg_latency_per_token*1000:.2f}ms")
 
     length = len(string) + 1
     print_rank_last('-' * length)

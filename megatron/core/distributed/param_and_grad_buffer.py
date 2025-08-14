@@ -218,7 +218,11 @@ class _ParamAndGradBucketGroup:
                 self.param_gather_handle = None
                 return
         else:
-            assert self.param_gather_handle is None
+            # 添加更健壮的状态检查，避免ParScale参数导致的状态不一致
+            if self.param_gather_handle is not None:
+                # 如果已经有handle，先等待完成
+                self.param_gather_handle.wait()
+                self.param_gather_handle = None
 
         async_op = self.ddp_config.overlap_param_gather and not force_sync
         # Coalesce communication kernels across buckets in the bucket group.

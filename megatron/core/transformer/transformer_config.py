@@ -431,6 +431,10 @@ class TransformerConfig(ModelParallelConfig):
     hybrid_mlp_moe: bool = False
     """Enable hybrid mlp & moe in hybrid mamba."""
 
+
+    input_conv_type: str = "none"
+    """Type of 1d convolution to use on input. Options: "none", "multi_head_gated"."""
+
     ####################
     # ParScale related
     ####################
@@ -451,6 +455,9 @@ class TransformerConfig(ModelParallelConfig):
 
     parscale_prefix: bool = False
     """Whether to use prefix in ParScale."""
+
+    parscale_n_tokens: int = 8
+    """Number of prefix tokens in ParScale. Default is 8."""
 
 
     

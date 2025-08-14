@@ -1281,7 +1281,7 @@ def _add_logging_args(parser):
                        help='Report to tensorboard interval.')
     group.add_argument('--tensorboard-queue-size', type=int, default=1000,
                        help='Size of the tensorboard queue for pending events '
-                       'and summaries before one of the ‘add’ calls forces a '
+                       'and summaries before one of the "add" calls forces a '
                        'flush to disk.')
     group.add_argument('--log-timers-to-tensorboard', action='store_true',
                        help='If set, write timers to tensorboard.')
@@ -2400,6 +2400,10 @@ def _add_moe_args(parser):
                        help='Number of convolution step.')
     group.add_argument('--use-kv-compressed-in-routing', action='store_true',
                        help='Enable kv compressed for router, only support for mla self attention.')
+    
+
+    group.add_argument('--input-conv-type', type=str, default="none",
+                       help='Type of 1d convolution to use on input. Options: "none", "multi_head_gated".')
 
 
     # ParScale
@@ -2415,6 +2419,11 @@ def _add_moe_args(parser):
                        help='Smoothing factor for ParScale attention aggregation. Default is 0.0 (no smoothing).')
     group.add_argument('--parscale-gate-conv-heads', type=int, default=4,
                        help='Number of heads for multi-head gated convolution in ParScale.')
+    group.add_argument('--parscale-n-tokens', type=int, default=8,
+                       help='Number of prefix tokens in ParScale. Default is 8.')
+
+
+
     
     # Knowledge block
     group.add_argument('--use-knowledge-block', action='store_true',

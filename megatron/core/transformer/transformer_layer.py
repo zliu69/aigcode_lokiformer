@@ -16,6 +16,12 @@ from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.spec_utils import ModuleSpec, build_module
 from megatron.core.transformer.transformer_config import TransformerConfig
 from megatron.core.utils import make_viewless_tensor
+from megatron.core.transformer.multi_head_gated_conv1d import MultiHeadGatedConv1d
+
+
+
+
+
 
 
 def get_transformer_layer_offset(config: TransformerConfig):
@@ -259,6 +265,57 @@ class TransformerLayer(MegatronModule, BaseTransformerLayer):
         self.layer_number = layer_number + get_transformer_layer_offset(self.config)
         self.hidden_dropout = config.hidden_dropout if hidden_dropout is None else hidden_dropout
 
+
+
+
+        
+
+        # [Module 0: Input Conv] Optional Conv on the input data
+        if (self.config.input_conv_freq 
+            and (
+                    (self.layer_number > self.config.input_conv_start_layer_idx
+                    and (self.layer_number - self.config.input_conv_start_layer_idx) % self.config.input_conv_freq == 0)
+                or (self.layer_number == self.config.input_conv_start_layer_idx)
+                )
+            ):
+        
+                if self.config.input_conv_type == "multi_head_gated":
+                    # 使用多头门控卷积
+                    self.conv1d = MultiHeadGatedConv1d(
+                        in_channels=self.config.hidden_size,
+                        out_channels=self.config.hidden_size,
+                        kernel_size=self.config.conv_attention_kernel_size,
+    
+
+        
+                    ).to(torch.cuda.current_device()).to(config.params_dtype)
+                else:
+                    # 使用标准卷积
+                    self.conv1d = torch.nn.Conv1d(
+                        in_channels=self.config.hidden_size,
+                        out_channels=self.config.hidden_size,
+                        bias=self.config.use_conv_bias,
+                        kernel_size=self.config.conv_attention_kernel_size,
+                        groups=self.config.num_attention_heads,
+                        padding=self.config.conv_attention_kernel_size - 1,
+                        device=torch.cuda.current_device(),
+                        dtype=config.params_dtype,
+                    )
+
+                # 初始化权重
+                if self.config.input_conv_init is not None:
+                    if self.config.input_conv_type == "multi_head_gated":
+                        # 多头门控卷积的初始化在类内部已经处理
+                        pass
+                    else:
+                        torch.nn.init.uniform_(self.conv1d.weight, -self.config.input_conv_init, self.config.input_conv_init)
+
+        else:
+            self.conv1d = None
+
+
+
+
         # [Module 1: Input Layernorm] Optional Layernorm on the input data
         # TODO: add pytorch only layernorm
         self.input_layernorm = build_module(
@@ -379,6 +436,17 @@ class TransformerLayer(MegatronModule, BaseTransformerLayer):
                 context (Tensor): Updated context tensor if cross-attention is used,
                 otherwise None.
         """
+
+        # Convolution for attention input.
+        if self.conv1d:
+            if self.config.input_conv_type == "multi_head_gated":
+               
+                hidden_states = self.conv1d(hidden_states.permute(1, 2, 0)).permute(2, 0, 1).contiguous()
+            else:
+                
+                hidden_states = self.conv1d(hidden_states.permute(1, 2, 0))[:, :, :-(self.config.conv_attention_kernel_size - 1)].permute(2, 0, 1).contiguous()
+            #    print("### conv1d output: {}\n".format(hidden_states))
+
 
         # Residual connection.
         residual = hidden_states

@@ -45,46 +45,45 @@ except ImportError:
         from megatron.core.transformer.torch_norm import WrappedTorchNorm
 
         LayerNormImpl = WrappedTorchNorm
-
+import torch
+import torch.nn as nn
+import math
 
 class causal_conv1d(nn.Module):
-    """最简单的因果卷积：输入时右pad，输出时右裁剪"""
+    """正确的因果卷积实现：输出长度与输入长度相同"""
     
     def __init__(self, in_channels, out_channels, kernel_size, bias=True):
         super().__init__()
-        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding=0, bias=bias)
+        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                             padding=kernel_size-1,  # 足够的右侧padding
+                             bias=bias)
         self.kernel_size = kernel_size
         
-        # 初始化
+
         nn.init.kaiming_uniform_(self.conv.weight, a=math.sqrt(5))
         if bias:
             nn.init.zeros_(self.conv.bias)
     
     def forward(self, x):
         # x: [B, C, L]
-        k = self.kernel_size
-        # 右侧padding k-1
-        x_padded = torch.nn.functional.pad(x, (k-1, 0))
-        # 卷积
-        y = self.conv(x_padded)
-        # 裁剪右侧k-1，保证因果性
-        y = y[..., :-(k-1)] if k > 1 else y
-        return y
 
+        y = self.conv(x)
 
-
-
+        return y[..., :x.size(-1)]
 
 
 class GatedConv1d(nn.Module):
-    """门控卷积：使用门控机制动态控制卷积的输出"""
+    """修正后的门控因果卷积"""
     
-    def __init__(self, in_channels, out_channels, kernel_size, padding=0, bias=True):
+    def __init__(self, in_channels, out_channels, kernel_size, bias=True):
         super().__init__()
-        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding, bias=bias)
-        self.gate_conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding, bias=bias)
+        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                             padding=kernel_size-1, bias=bias)
+        self.gate_conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                                  padding=kernel_size-1, bias=bias)
+        self.kernel_size = kernel_size
         
-        # 初始化
+       
         nn.init.kaiming_uniform_(self.conv.weight, a=math.sqrt(5))
         nn.init.kaiming_uniform_(self.gate_conv.weight, a=math.sqrt(5))
         if bias:
@@ -92,29 +91,38 @@ class GatedConv1d(nn.Module):
             nn.init.zeros_(self.gate_conv.bias)
     
     def forward(self, x):
+       
         conv_out = self.conv(x)
-        gate = torch.sigmoid(self.gate_conv(x))
+        gate_conv_out = self.gate_conv(x)
+        
+
+        conv_out = conv_out[..., :x.size(-1)]
+        gate_conv_out = gate_conv_out[..., :x.size(-1)]
+        
+        gate = torch.sigmoid(gate_conv_out)
         return conv_out * gate
 
 
 class ContextAwareGatedConv1d(nn.Module):
-    """上下文感知门控卷积：根据输入上下文动态调整门控"""
+    """修正后的上下文感知门控因果卷积"""
     
-    def __init__(self, in_channels, out_channels, kernel_size, padding=0, bias=True):
+    def __init__(self, in_channels, out_channels, kernel_size, bias=True):
         super().__init__()
-        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding, bias=bias)
-        self.gate_conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding, bias=bias)
+        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                             padding=kernel_size-1, bias=bias)
+        self.gate_conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                                  padding=kernel_size-1, bias=bias)
+        self.kernel_size = kernel_size
         
-
         self.context_analyzer = nn.Sequential(
             nn.AdaptiveAvgPool1d(1),  # 全局平均池化
+            nn.Flatten(),
             nn.Linear(in_channels, in_channels // 4),
             nn.ReLU(),
             nn.Linear(in_channels // 4, out_channels),
             nn.Sigmoid()
         )
         
-
         nn.init.kaiming_uniform_(self.conv.weight, a=math.sqrt(5))
         nn.init.kaiming_uniform_(self.gate_conv.weight, a=math.sqrt(5))
         if bias:
@@ -122,13 +130,18 @@ class ContextAwareGatedConv1d(nn.Module):
             nn.init.zeros_(self.gate_conv.bias)
     
     def forward(self, x):
+        # 卷积
         conv_out = self.conv(x)
         gate_conv_out = self.gate_conv(x)
         
-
-        context_gate = self.context_analyzer(x.transpose(1, 2)).transpose(1, 2)
+        # 裁剪到正确长度
+        conv_out = conv_out[..., :x.size(-1)]
+        gate_conv_out = gate_conv_out[..., :x.size(-1)]
         
-
+        # 上下文门控
+        context_gate = self.context_analyzer(x).unsqueeze(-1)  # [B, C, 1]
+        
+        # 局部门控
         local_gate = torch.sigmoid(gate_conv_out)
         final_gate = local_gate * context_gate
         
@@ -136,26 +149,26 @@ class ContextAwareGatedConv1d(nn.Module):
 
 
 class MultiHeadGatedConv1d(nn.Module):
-    """多头门控卷积：使用多个门控头捕获不同的特征模式"""
+    """修正后的多头门控因果卷积"""
     
-    def __init__(self, in_channels, out_channels, kernel_size, num_heads=4, padding=0, bias=True):
+    def __init__(self, in_channels, out_channels, kernel_size, num_heads=4, bias=True):
         super().__init__()
         self.num_heads = num_heads
         self.head_dim = out_channels // num_heads
+        self.kernel_size = kernel_size
         assert out_channels % num_heads == 0, "out_channels must be divisible by num_heads"
         
-        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding, bias=bias)
+        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                             padding=kernel_size-1, bias=bias)
         
-  
         self.gate_heads = nn.ModuleList([
-            nn.Conv1d(in_channels, self.head_dim, kernel_size, padding, bias=bias)
+            nn.Conv1d(in_channels, self.head_dim, kernel_size, 
+                     padding=kernel_size-1, bias=bias)
             for _ in range(num_heads)
         ])
         
- 
         self.gate_fusion = nn.Linear(num_heads, 1)
         
-  
         nn.init.kaiming_uniform_(self.conv.weight, a=math.sqrt(5))
         for gate_head in self.gate_heads:
             nn.init.kaiming_uniform_(gate_head.weight, a=math.sqrt(5))
@@ -163,46 +176,52 @@ class MultiHeadGatedConv1d(nn.Module):
                 nn.init.zeros_(gate_head.bias)
     
     def forward(self, x):
+   
         conv_out = self.conv(x)
+        conv_out = conv_out[..., :x.size(-1)] 
         
 
         gate_outputs = []
         for gate_head in self.gate_heads:
-            gate_out = torch.sigmoid(gate_head(x))  # [B, head_dim, L]
-            gate_outputs.append(gate_out)
-
+            gate_out = gate_head(x)
+            gate_out = gate_out[..., :x.size(-1)]  
+            gate_outputs.append(torch.sigmoid(gate_out))
+        
+     
         gates = torch.stack(gate_outputs, dim=-1)  # [B, head_dim, L, num_heads]
-        gates = gates.transpose(1, 2)  # [B, L, head_dim, num_heads]
-        gates = gates.reshape(-1, self.num_heads)  # [B*L*head_dim, num_heads]
+        B, _, L, _ = gates.shape
+        gates = gates.reshape(B*self.head_dim*L, self.num_heads)
+        fused_gates = torch.sigmoid(self.gate_fusion(gates))  # [B*head_dim*L, 1]
+        fused_gates = fused_gates.reshape(B, self.head_dim, L)
         
-        fused_gates = torch.sigmoid(self.gate_fusion(gates))  # [B*L*head_dim, 1]
-        fused_gates = fused_gates.reshape(x.size(0), x.size(2), self.head_dim)  # [B, L, head_dim]
-        fused_gates = fused_gates.transpose(1, 2)  # [B, head_dim, L]
-        
-
-        final_gates = fused_gates.repeat(1, self.num_heads, 1)  # [B, out_channels, L]
+  
+        final_gates = fused_gates.repeat(1, self.num_heads, 1)
         
         return conv_out * final_gates
 
 
 class AdaptiveGatedConv1d(nn.Module):
-    """自适应门控卷积：根据输入统计特性自适应调整门控"""
+    """修正后的自适应门控因果卷积"""
     
-    def __init__(self, in_channels, out_channels, kernel_size, padding=0, bias=True):
+    def __init__(self, in_channels, out_channels, kernel_size, bias=True):
         super().__init__()
-        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding, bias=bias)
-        self.gate_conv = nn.Conv1d(in_channels, out_channels, kernel_size, padding, bias=bias)
+        self.conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                             padding=kernel_size-1, bias=bias)
+        self.gate_conv = nn.Conv1d(in_channels, out_channels, kernel_size, 
+                                  padding=kernel_size-1, bias=bias)
+        self.kernel_size = kernel_size
         
-        # 自适应参数生成网络
+ 
         self.adaptive_net = nn.Sequential(
             nn.AdaptiveAvgPool1d(1),
+            nn.Flatten(),
             nn.Linear(in_channels, in_channels // 2),
             nn.ReLU(),
             nn.Linear(in_channels // 2, 3),  # 生成3个自适应参数
             nn.Tanh()
         )
         
-        # 初始化
+
         nn.init.kaiming_uniform_(self.conv.weight, a=math.sqrt(5))
         nn.init.kaiming_uniform_(self.gate_conv.weight, a=math.sqrt(5))
         if bias:
@@ -210,20 +229,21 @@ class AdaptiveGatedConv1d(nn.Module):
             nn.init.zeros_(self.gate_conv.bias)
     
     def forward(self, x):
+ 
         conv_out = self.conv(x)
         gate_conv_out = self.gate_conv(x)
         
-        # 生成自适应参数
-        adaptive_params = self.adaptive_net(x.transpose(1, 2))  # [B, 3]
-        alpha, beta, gamma = adaptive_params.split(1, dim=-1)  # 每个都是 [B, 1]
+
+        conv_out = conv_out[..., :x.size(-1)]
+        gate_conv_out = gate_conv_out[..., :x.size(-1)]
         
-        # 自适应门控函数
+
+        adaptive_params = self.adaptive_net(x)  # [B, 3]
+        alpha, beta, gamma = adaptive_params.split(1, dim=-1) 
+
         gate = torch.sigmoid(alpha * gate_conv_out + beta) * gamma
         
         return conv_out * gate
-#
-
-
 
 
 def get_num_layers_to_build(config: TransformerConfig) -> int:
@@ -450,9 +470,16 @@ class TransformerBlock(MegatronModule):
         # ====== ParScale 输入扩展 ======
         self.parscale_n = getattr(self.config, "parscale_n", 1)
         self.parscale_convs = None
-        self.attn_factor = torch.tensor(self.parscale_n)
         if self.parscale_n > 1:
+           
+            self.register_parameter('attn_factor', nn.Parameter(torch.tensor(self.parscale_n, dtype=torch.float32)))
+            
             h = self.config.hidden_size
+            self.parscale_aggregate_layer = torch.nn.Sequential(
+                torch.nn.Linear(self.parscale_n * h, h),
+                torch.nn.SiLU(),
+                torch.nn.Linear(h, self.parscale_n)
+            )
             
             # 检查是否使用conv进行输入扩展
             if getattr(self.config, "parscale_use_conv", False):
@@ -470,7 +497,7 @@ class TransformerBlock(MegatronModule):
                     # 上下文感知门控卷积
                     self.parscale_convs = nn.ModuleList([
                         ContextAwareGatedConv1d(
-                            in_channels=h, out_channels=h, kernel_size=k, padding=0, bias=True
+                            in_channels=h, out_channels=h, kernel_size=k, bias=True
                         ) for k in range(2, self.parscale_n + 1)
                     ])
                 elif parscale_gate_conv_type == "multi_head":
@@ -479,21 +506,21 @@ class TransformerBlock(MegatronModule):
                     self.parscale_convs = nn.ModuleList([
                         MultiHeadGatedConv1d(
                             in_channels=h, out_channels=h, kernel_size=k, 
-                            num_heads=num_heads, padding=0, bias=True
+                            num_heads=num_heads, bias=True
                         ) for k in range(2, self.parscale_n + 1)
                     ])
                 elif parscale_gate_conv_type == "adaptive":
                     # 自适应门控卷积
                     self.parscale_convs = nn.ModuleList([
                         AdaptiveGatedConv1d(
-                            in_channels=h, out_channels=h, kernel_size=k, padding=0, bias=True
+                            in_channels=h, out_channels=h, kernel_size=k, bias=True
                         ) for k in range(2, self.parscale_n + 1)
                     ])
                 else:
                     # 原始普通卷积
                     self.parscale_convs = nn.ModuleList([
                         nn.Conv1d(
-                            in_channels=h, out_channels=h, kernel_size=k, padding=0, bias=True
+                            in_channels=h, out_channels=h, kernel_size=k, bias=True
                         ) for k in range(2, self.parscale_n + 1)
                     ])
                     for conv in self.parscale_convs:
@@ -722,7 +749,7 @@ class TransformerBlock(MegatronModule):
             outs = [hidden_states]  # 第一份原始
             for conv in self.parscale_convs:
                 x = hidden_states.permute(1, 2, 0)  # [b, h, s]
-                y = conv(x)  # [b, h, s] - causal_conv1d内部已处理padding和裁剪
+                y = conv(x)  
                 y = y.permute(2, 0, 1)  # [s, b, h]
                 outs.append(y)
             hidden_states = torch.cat(outs, dim=1)  # [s, n*b, h]
@@ -848,15 +875,6 @@ class TransformerBlock(MegatronModule):
                     ):
                         hidden_states = self.group_prefetch_offload_commit_async(hidden_states)
 
-        # Final layer norm.
-        if self.final_layernorm is not None:
-            hidden_states = self.final_layernorm(hidden_states)
-            # TENorm produces a "viewed" tensor. This will result in schedule.py's
-            # deallocate_output_tensor() throwing an error, so a viewless tensor is
-            # created to prevent this.
-            hidden_states = make_viewless_tensor(
-                inp=hidden_states, requires_grad=True, keep_graph=True
-            )
 
 
         # ====== ParScale 输出聚合 ======
@@ -865,15 +883,10 @@ class TransformerBlock(MegatronModule):
             h = self.config.hidden_size
             s, nb, _ = hidden_states.shape
             b = nb // n_parscale
+            h = self.config.hidden_size
             # [s, n_parscale*b, h] -> [s, b, n_parscale, h]
             hidden_states = hidden_states.view(s, b, n_parscale, h)
 
-            if not hasattr(self, "parscale_aggregate_layer"):
-                self.parscale_aggregate_layer = torch.nn.Sequential(
-                    torch.nn.Linear(n_parscale * h, h),
-                    torch.nn.SiLU(),
-                    torch.nn.Linear(h, n_parscale)
-                ).to(hidden_states.device, dtype=hidden_states.dtype)
             # [s, b, n_parscale, h] -> [s, b, n_parscale*h]
             hs_flat = hidden_states.reshape(s, b, n_parscale * h)
 
@@ -890,6 +903,17 @@ class TransformerBlock(MegatronModule):
             hidden_states = attn_factor * weighted_sum + hidden_states.mean(dim=2)  # [s, b, h]       
 
         # ====== ParScale 输出聚合结束 ======
+
+
+        # Final layer norm.
+        if self.final_layernorm is not None:
+            hidden_states = self.final_layernorm(hidden_states)
+            # TENorm produces a "viewed" tensor. This will result in schedule.py's
+            # deallocate_output_tensor() throwing an error, so a viewless tensor is
+            # created to prevent this.
+            hidden_states = make_viewless_tensor(
+                inp=hidden_states, requires_grad=True, keep_graph=True
+            )
 
 
         return hidden_states
@@ -961,7 +985,7 @@ class TransformerBlock(MegatronModule):
                         conv, f'{prefix}parscale_convs.{i}.', sharded_offsets, metadata
                     )
                 )
-        
+
         if hasattr(self, 'parscale_aggregate_layer'):
             sharded_state_dict.update(
                 sharded_state_dict_default(
