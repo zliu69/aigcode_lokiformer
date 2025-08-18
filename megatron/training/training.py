@@ -1193,7 +1193,9 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
 
     # modify it to change the condition for moe modification
     moe_loss_scale = 1 / get_num_microbatches()
+    #print_rank_last(f"DEBUG: About to call track_moe_metrics with moe_loss_scale={moe_loss_scale}")
     track_moe_metrics(moe_loss_scale, iteration, writer, wandb_writer, total_loss_dict, args.moe_per_layer_logging)
+    #print_rank_last(f"DEBUG: track_moe_metrics called successfully")
 
     if iteration % args.log_interval == 0:
         elapsed_time = timers('interval-time').elapsed(barrier=True)
@@ -1287,6 +1289,41 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
             log_string += f' num zeros: {num_zeros_in_grad} |'
         if params_norm is not None:
             log_string += f' params norm: {params_norm:.3f} |'
+
+        if params_norm is not None:
+            log_string += f' params norm: {params_norm:.3f} |'
+        
+        # 添加MoE指标到日志输出
+        moe_metrics = []
+        #print_rank_last(f"DEBUG: total_loss_dict keys: {list(total_loss_dict.keys())}")
+        for key in total_loss_dict:
+            if key.startswith(('expert_', 'routing_', 'load_', 'computation_', 'avg_', 'max_', 'min_', 'shared_')):
+                avg = total_loss_dict[key].item() / float(max(1, total_loss_dict[advanced_iters_key]))
+                #print_rank_last(f"DEBUG: Processing MoE metric {key} = {avg:.6f}")
+                if avg > 0.0:
+                    # 简化指标名称，使其更易读
+                    if key == 'expert_activation_rate':
+                        moe_metrics.append(f'激活率: {avg:.3f}')
+                    elif key == 'routing_confidence':
+                        moe_metrics.append(f'路由置信度: {avg:.3f}')
+                    elif key == 'load_imbalance':
+                        moe_metrics.append(f'负载不均衡: {avg:.3f}')
+                    elif key == 'computation_efficiency':
+                        moe_metrics.append(f'计算效率: {avg:.3f}')
+                    elif key == 'expert_utilization':
+                        moe_metrics.append(f'专家利用率: {avg:.3f}')
+                    elif key == 'avg_experts_per_token':
+                        moe_metrics.append(f'平均专家数: {avg:.2f}')
+                    elif key == 'routing_entropy':
+                        moe_metrics.append(f'路由熵: {avg:.3f}')
+                    else:
+                        moe_metrics.append(f'{key}: {avg:.3f}')
+                total_loss_dict[key] = torch.tensor([0.0], dtype=torch.float, device='cuda')
+        
+        #print_rank_last(f"DEBUG: moe_metrics: {moe_metrics}")
+        if moe_metrics:
+            log_string += ' MoE: ' + ' | '.join(moe_metrics) + ' |'
+        
         log_string += ' number of skipped iterations: {:3d} |'.format(
             total_loss_dict[skipped_iters_key])
         log_string += ' number of nan iterations: {:3d} |'.format(

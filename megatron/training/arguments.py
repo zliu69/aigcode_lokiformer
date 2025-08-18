@@ -2381,6 +2381,12 @@ def _add_moe_args(parser):
     
     group.add_argument('--num-shared-experts', type=int, default=1,
                        help='Number of share experts.')
+    group.add_argument('--moe-router-use-top-p', action='store_true',
+                       help='Use top-p for router.')
+    group.add_argument('--moe-router-temperature', type=float, default=1.0,
+                       help='Temperature for router.')
+    group.add_argument('--moe-router-top-p-threshold', type=float, default=0.9,
+                       help='Top-p for router.')
     
     group.add_argument('--jamba-use-upcycling', action='store_true',
                        help='Load a checkpoint of a jamba model, convert it into an deeper or wider jamba model, and save the converted model to the path specified by --save. ')

@@ -337,6 +337,15 @@ class TransformerConfig(ModelParallelConfig):
     and decreased for the experts with more assigned tokens. 
     The default value 1e-3 is same as that used in DeepSeekV3."""
 
+    moe_router_use_top_p: bool = False
+    """Enable top-p sampling for MoE routing instead of top-k selection."""
+
+    moe_router_top_p_threshold: float = 0.9
+    """Cumulative probability threshold for top-p sampling in MoE routing."""
+
+    moe_router_temperature: float = 1.0
+    """Temperature parameter for top-p sampling in MoE routing."""
+
     moe_grouped_gemm: bool = False
     """When there are multiple experts per rank, compress multiple local (potentially small) gemms
     in a single kernel launch to improve the utilization and performance by leveraging the Grouped

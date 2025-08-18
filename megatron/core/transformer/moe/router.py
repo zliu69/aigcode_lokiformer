@@ -19,6 +19,10 @@ from megatron.core.transformer.moe.moe_utils import (
     topk_with_shared_experts,
     group_limited_topk,
     z_loss_func,
+    top_p_sampling_batched_all_sequence,
+    save_moe_activation_metrics,
+    save_moe_routing_metrics,
+    save_moe_efficiency_metrics,
 )
 from megatron.core.transformer.transformer_config import TransformerConfig, MLATransformerConfig
 
@@ -176,6 +180,11 @@ class TopKRouter(Router):
             probs (torch.Tensor): The probabilities of token to experts assignment.
             routing_map (torch.Tensor): The mask of token to experts assignment.
         """
+        # Check if top-p sampling is enabled
+        use_top_p = getattr(self.config, 'moe_router_use_top_p', False)
+        top_p_threshold = getattr(self.config, 'moe_router_top_p_threshold', 0.9)
+        temperature = getattr(self.config, 'moe_router_temperature', 1.0)
+        
         probs, routing_map, tokens_per_expert = topk_softmax_with_capacity(
             logits,
             self.topk,
@@ -189,25 +198,72 @@ class TopKRouter(Router):
             deterministic_mode=self.config.deterministic_mode,
             score_function=self.score_function,
             expert_bias=self.expert_bias,
+            use_top_p=use_top_p,
+            top_p_threshold=top_p_threshold,
+            temperature=temperature,
         )
+                
+        # 保存激活指标 - 使用当前batch的tokens_per_expert，而不是累积值
+        current_tokens_per_expert = routing_map.sum(dim=0)
+        save_moe_activation_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+
+            tokens_per_expert=current_tokens_per_expert,
+
+            routing_probs=probs,
+            num_experts=self.num_experts,
+            sequence_partition_group=None,
+        )
+        
+        # 保存路由指标
+        save_moe_routing_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            routing_probs=probs,
+            routing_map=routing_map,
+            sequence_partition_group=None,
+        )
+        
+
+        num_tokens = routing_map.shape[0]
+        save_moe_efficiency_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            num_tokens=num_tokens,
+            routing_probs=probs,
+            num_experts=self.num_experts,
+            tokens_per_expert=current_tokens_per_expert,
+            sequence_partition_group=None,
+        )
+
 
         if self.training and torch.is_grad_enabled():
             # Apply load balancing loss
-            scores = torch.softmax(logits, dim=-1, dtype=torch.float32)
-            aux_loss_func = partial(
-                switch_load_balancing_loss_func,
-                probs=scores,
-                tokens_per_expert=tokens_per_expert,
-                topk=self.topk,
-            )
-            probs = self.apply_load_balancing_loss(
-                activation=probs, load_balancing_loss_func=aux_loss_func
-            )
+
+                scores = torch.softmax(logits, dim=-1, dtype=torch.float32)
+                
+                aux_loss_func = partial(
+                    switch_load_balancing_loss_func,
+                    probs=scores,
+                    tokens_per_expert=tokens_per_expert,
+                    topk=self.topk,
+                )
+                probs = self.apply_load_balancing_loss(
+                    activation=probs, load_balancing_loss_func=aux_loss_func
+                )
+
         return probs, routing_map
 
     def seq_aux_loss_load_balancing(self, logits: torch.Tensor, bsz: int, seq_length: int):
         """Apply loss-based load balancing to the logits tensor."""
 
+        # Check if top-p sampling is enabled
+        use_top_p = getattr(self.config, 'moe_router_use_top_p', False)
+        top_p_threshold = getattr(self.config, 'moe_router_top_p_threshold', 0.9)
+        temperature = getattr(self.config, 'moe_router_temperature', 1.0)
+        
+
         probs, routing_map, tokens_per_expert = topk_softmax_with_capacity(
             logits,
             self.topk,
@@ -221,6 +277,9 @@ class TopKRouter(Router):
             deterministic_mode=self.config.deterministic_mode,
             score_function=self.score_function,
             expert_bias=self.expert_bias,
+            use_top_p=use_top_p,
+            top_p_threshold=top_p_threshold,
+            temperature=temperature,
         )
 
         if self.training and torch.is_grad_enabled():
@@ -338,6 +397,11 @@ class TopKRouter(Router):
             scores, routing_map = self.seq_aux_loss_load_balancing(logits, bsz, seq_length)
         elif self.routing_type == "none":
             # A naive top-k routing without load balancing
+            # Check if top-p sampling is enabled
+            use_top_p = getattr(self.config, 'moe_router_use_top_p', False)
+            top_p_threshold = getattr(self.config, 'moe_router_top_p_threshold', 0.9)
+            temperature = getattr(self.config, 'moe_router_temperature', 1.0)
+            
             scores, routing_map, _ = topk_softmax_with_capacity(
                 logits,
                 self.topk,
@@ -351,9 +415,21 @@ class TopKRouter(Router):
                 deterministic_mode=self.config.deterministic_mode,
                 score_function=self.score_function,
                 expert_bias=self.expert_bias,
+                use_top_p=use_top_p,
+                top_p_threshold=top_p_threshold,
+                temperature=temperature,
             )
         else:
             raise ValueError(f"Unsupported MoE routing type: {self.routing_type}")
+        
+        # Save expert activation statistics for logging
+        sequence_partition_group = None
+        if self.config.moe_token_dispatcher_type == "alltoall_seq":
+            sequence_partition_group = parallel_state.get_context_parallel_group()
+        elif parallel_state.get_tensor_and_context_parallel_world_size() > 1:
+            sequence_partition_group = parallel_state.get_tensor_and_context_parallel_group()
+        
+        
         # Prevent extra local tokens accumulation on evaluation or activation recomputation
         if self.enable_expert_bias and torch.is_grad_enabled():
             with torch.no_grad():
@@ -494,41 +570,40 @@ class SharedTopKRouter(Router):
         #     expert_bias=self.expert_bias,
         # )
 
-        if self.score_function == "softmax":
-            scores, top_indices = compute_topk(experts_logits, self.topk, self.config.moe_router_num_groups, self.config.moe_router_group_topk)
-            probs = torch.softmax(torch.cat((scores, shared_logits), dim=-1), dim=-1, dtype=torch.float32).type_as(logits)
-            # probs = torch.softmax(scores, dim=-1, dtype=torch.float32).type_as(logits)
-        elif self.score_function == "sigmoid":
+        # Check if top-p sampling is enabled
+        use_top_p = getattr(self.config, 'moe_router_use_top_p', False)
+        top_p_threshold = getattr(self.config, 'moe_router_top_p_threshold', 0.9)
+        temperature = getattr(self.config, 'moe_router_temperature', 1.0)
+        
+        # Use topk_with_shared_experts function with top-p support
+        topk_masked_gates, topk_map, tokens_per_expert, shared_probs = topk_with_shared_experts(
+            logits,
+            self.topk,
+            self.config.num_shared_experts,
+            capacity_factor=self.config.moe_expert_capacity_factor,
+            pad_to_capacity=self.config.moe_pad_expert_input_to_capacity,
+            drop_policy=self.config.moe_token_drop_policy,
+            use_pre_softmax=self.config.moe_router_pre_softmax,
+            num_groups=self.config.moe_router_num_groups,
+            group_topk=self.config.moe_router_group_topk,
+            scaling_factor=self.config.moe_router_topk_scaling_factor,
+            deterministic_mode=self.config.deterministic_mode,
+            score_function=self.score_function,
+            expert_bias=self.expert_bias,
+            use_top_p=use_top_p,
+            top_p_threshold=top_p_threshold,
+            temperature=temperature,
+        )
 
-            # if expert_bias is not None:
-            #     scores = torch.sigmoid(experts_logits)
-            #     scores_for_routing = scores + expert_bias
-            #     _, top_indices = compute_topk(scores_for_routing, topk, num_groups, group_topk)
-            #     scores = torch.gather(scores, dim=1, index=top_indices).type_as(logits)
-            # else:
-            scores, top_indices = compute_topk(experts_logits, self.topk, self.config.moe_router_num_groups, self.config.moe_router_group_topk)
-            probs = torch.sigmoid(torch.cat((scores, shared_logits), dim=-1)).type_as(logits)
-            # probs = scores / (scores.sum(dim=-1, keepdim=True) + 1e-20) if topk > 1 else scores
-        else:
-            raise ValueError(f"Invalid score_function: {self.score_function}")
-
-        if self.config.moe_router_topk_scaling_factor:
-            probs = probs * self.config.moe_router_topk_scaling_factor
-
-        experts_probs, shared_probs = torch.tensor_split(probs, (self.topk,), dim=-1)
-        # TODO Try using element-wise operations instead of scatter?
-        topk_masked_gates = torch.zeros_like(experts_logits).scatter(1, top_indices, experts_probs)
-        topk_map = torch.zeros_like(experts_logits).int().scatter(1, top_indices, 1).bool()
-        tokens_per_expert = topk_map.sum(dim=0)
-        # topk_masked_gates = torch.zeros_like(logits).scatter(1, top_indices, probs)
-        # topk_map = torch.zeros_like(logits).int().scatter(1, top_indices, 1).bool()
-        # tokens_per_expert = topk_map.sum(dim=0)
+        # The topk_with_shared_experts function already handles scaling and returns the required tensors
 
 
         # return topk_masked_gates, topk_map, tokens_per_expert, shared_probs
 
         if self.training:
             # Apply load balancing loss
+            # Extract experts logits from the full logits
+            experts_logits, _ = torch.tensor_split(logits, (self.num_experts-self.config.num_shared_experts,), dim=1)
             scores = torch.softmax(experts_logits, dim=-1, dtype=torch.float32)
             aux_loss_func = partial(
                 switch_load_balancing_loss_func,
@@ -695,33 +770,69 @@ class SharedTopKRouter(Router):
 
         if self.routing_type == "aux_loss":
             scores, routing_map, probs = self.aux_loss_load_balancing(logits)
+        elif self.routing_type == "none":
+            # A naive routing without load balancing, supporting top-p
+            use_top_p = getattr(self.config, 'moe_router_use_top_p', False)
+            top_p_threshold = getattr(self.config, 'moe_router_top_p_threshold', 0.9)
+            temperature = getattr(self.config, 'moe_router_temperature', 1.0)
+            
+            scores, routing_map, tokens_per_expert, probs = topk_with_shared_experts(
+                logits,
+                self.topk,
+                self.config.num_shared_experts,
+                capacity_factor=self.config.moe_expert_capacity_factor,
+                pad_to_capacity=self.config.moe_pad_expert_input_to_capacity,
+                drop_policy=self.config.moe_token_drop_policy,
+                use_pre_softmax=self.config.moe_router_pre_softmax,
+                num_groups=self.config.moe_router_num_groups,
+                group_topk=self.config.moe_router_group_topk,
+                scaling_factor=self.config.moe_router_topk_scaling_factor,
+                deterministic_mode=self.config.deterministic_mode,
+                score_function=self.score_function,
+                expert_bias=self.expert_bias,
+                use_top_p=use_top_p,
+                top_p_threshold=top_p_threshold,
+                temperature=temperature,
+            )
         else:
             raise ValueError(f"Unsupported MoE routing type: {self.routing_type}")
 
-        # if self.routing_type == "sinkhorn":
-        #     scores, routing_map = self.sinkhorn_load_balancing(logits)
-        # elif self.routing_type == "aux_loss":
-        #     scores, routing_map = self.aux_loss_load_balancing(logits)
-        # elif self.routing_type == "seq_aux_loss":
-        #     scores, routing_map = self.seq_aux_loss_load_balancing(logits, bsz, seq_length)
-        # elif self.routing_type == "none":
-        #     # A naive top-k routing without load balancing
-        #     scores, routing_map, _ = topk_softmax_with_capacity(
-        #         logits,
-        #         self.topk,
-        #         capacity_factor=self.config.moe_expert_capacity_factor,
-        #         pad_to_capacity=self.config.moe_pad_expert_input_to_capacity,
-        #         drop_policy=self.config.moe_token_drop_policy,
-        #         use_pre_softmax=self.config.moe_router_pre_softmax,
-        #         num_groups=self.config.moe_router_num_groups,
-        #         group_topk=self.config.moe_router_group_topk,
-        #         scaling_factor=self.config.moe_router_topk_scaling_factor,
-        #         deterministic_mode=self.config.deterministic_mode,
-        #         score_function=self.score_function,
-        #         expert_bias=self.expert_bias,
-        #     )
-        # else:
-        #     raise ValueError(f"Unsupported MoE routing type: {self.routing_type}")
+        # Save expert activation statistics for logging
+        sequence_partition_group = None
+        if self.config.moe_token_dispatcher_type == "alltoall_seq":
+            sequence_partition_group = parallel_state.get_context_parallel_group()
+        elif parallel_state.get_tensor_and_context_parallel_world_size() > 1:
+            sequence_partition_group = parallel_state.get_tensor_and_context_parallel_group()
+        
+        # 保存激活指标 - 使用当前batch的tokens_per_expert，而不是累积值
+        current_tokens_per_expert = routing_map.sum(dim=0)
+        save_moe_activation_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            routing_map=routing_map,
+            tokens_per_expert=current_tokens_per_expert,
+            num_experts=self.num_experts,
+            sequence_partition_group=sequence_partition_group,
+        )
+        
+        save_moe_routing_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            routing_probs=probs,
+            routing_map=routing_map,
+            sequence_partition_group=sequence_partition_group,
+        )
+        
+        num_tokens = routing_map.shape[0]
+        save_moe_efficiency_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            num_tokens=num_tokens,
+            num_experts=self.num_experts,
+            tokens_per_expert=current_tokens_per_expert,
+            sequence_partition_group=sequence_partition_group,
+        )
+        
         # Prevent extra local tokens accumulation on evaluation or activation recomputation
         if self.enable_expert_bias and torch.is_grad_enabled():
             with torch.no_grad():
