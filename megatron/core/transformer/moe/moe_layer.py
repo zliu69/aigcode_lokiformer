@@ -11,6 +11,7 @@ from megatron.core.transformer.mlp import MLPSubmodules
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.moe.legacy_a2a_token_dispatcher import MoEAlltoAllSEQTokenDispatcher
 from megatron.core.transformer.moe.router import TopKRouter
+from megatron.core.transformer.moe.topany_router import TopAnyRouter
 from megatron.core.transformer.moe.token_dispatcher import (
     MoEAllGatherTokenDispatcher,
     MoEAlltoAllTokenDispatcher,
@@ -84,8 +85,12 @@ class MoELayer(BaseMoELayer):
         super(MoELayer, self).__init__(config=config, layer_number=layer_number)
         self.moe_layer_recompute = config.moe_layer_recompute
 
-        # Initialize router
-        self.router = TopKRouter(config=self.config)
+        # Initialize router based on configuration
+        router_type = getattr(self.config, 'moe_router_type', 'topk')
+        if router_type == 'topany':
+            self.router = TopAnyRouter(config=self.config)
+        else:
+            self.router = TopKRouter(config=self.config)
 
         # Initialize token dispatcher
         if config.moe_token_dispatcher_type == "allgather":

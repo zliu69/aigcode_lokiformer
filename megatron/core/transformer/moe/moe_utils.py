@@ -962,9 +962,7 @@ def save_moe_activation_metrics(
     
     # 添加调试信息
     from megatron.training import print_rank_0
-    if torch.rand(1) < 0.01:  # 1% 的概率打印调试信息
-        print_rank_0(f"DEBUG: save_moe_activation_metrics - routing_probs shape: {routing_probs.shape}")
-        print_rank_0(f"DEBUG: save_moe_activation_metrics - routing_probs min: {routing_probs.min()}, max: {routing_probs.max()}")
+    if torch.rand(1) < 0.0005: 
         print_rank_0(f"DEBUG: save_moe_activation_metrics - routing_probs > 0 sum: {(routing_probs > 0).sum()}")
         print_rank_0(f"DEBUG: save_moe_activation_metrics - routing_probs sample: {routing_probs[0]}")
     
@@ -972,9 +970,8 @@ def save_moe_activation_metrics(
     experts_per_token = (routing_probs > 0).sum(dim=1)  # [num_tokens]
     avg_experts_per_token = experts_per_token.float().mean()
     
-    if torch.rand(1) < 0.01:  # 1% 的概率打印调试信息
-        print_rank_0(f"DEBUG: save_moe_activation_metrics - experts_per_token min: {experts_per_token.min()}, max: {experts_per_token.max()}")
-        print_rank_0(f"DEBUG: save_moe_activation_metrics - avg_experts_per_token: {avg_experts_per_token}")
+    # if torch.rand(1) < 0.01:  # 1% 的概率打印调试信息
+    #      print_rank_0(f"DEBUG: save_moe_activation_metrics - avg_experts_per_token: {avg_experts_per_token}")
 
     # 专家利用率统计（基于当前层的 tokens_per_expert）
     expert_utilization_std = tokens_per_expert.float().std()

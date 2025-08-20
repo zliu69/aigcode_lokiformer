@@ -346,6 +346,25 @@ class TransformerConfig(ModelParallelConfig):
     moe_router_temperature: float = 1.0
     """Temperature parameter for top-p sampling in MoE routing."""
 
+    # Top-Any门控相关配置
+    moe_router_type: str = "topk"
+    """路由器类型，支持 "topk" 和 "topany" 两种模式"""
+
+    moe_max_expert_num: int = 64
+    """最大专家数量，用于Top-Any门控的专家掩码"""
+
+    moe_adaptive_experts: bool = False
+    """是否启用自适应专家数量调整"""
+
+    moe_gate_init_t: float = 1.0
+    """GAMoE门控网络的初始温度参数"""
+
+    moe_use_optimized_topany: bool = False
+    """是否使用优化的Top-Any门控实现"""
+
+    moe_min_capacity: int = 1
+    """最小专家容量要求"""
+
     moe_grouped_gemm: bool = False
     """When there are multiple experts per rank, compress multiple local (potentially small) gemms
     in a single kernel launch to improve the utilization and performance by leveraging the Grouped

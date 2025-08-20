@@ -2388,6 +2388,23 @@ def _add_moe_args(parser):
     group.add_argument('--moe-router-top-p-threshold', type=float, default=0.9,
                        help='Top-p for router.')
     
+
+    group.add_argument('--moe-router-type', type=str, default='topk',
+                       choices=['topk', 'topany'],
+                       help='Type of router to use. The default is "topk".')
+    group.add_argument('--moe-max-expert-num', type=int, default=64,
+                       help='Maximum number of experts for Top-Any router.')
+    group.add_argument('--moe-adaptive-experts', action='store_true',
+                       help='Enable adaptive expert number adjustment.')
+    group.add_argument('--moe-gate-init-t', type=float, default=1.0,
+                       help='Initial temperature for GAMoE gate.')
+    group.add_argument('--moe-use-optimized-topany', action='store_true',
+                       help='Use optimized Top-Any router.')
+    group.add_argument('--moe-min-capacity', type=int, default=1,
+                       help='Minimum capacity for Top-Any router.')
+
+
+
     group.add_argument('--jamba-use-upcycling', action='store_true',
                        help='Load a checkpoint of a jamba model, convert it into an deeper or wider jamba model, and save the converted model to the path specified by --save. ')
     group.add_argument('--jamba-parallel-scaling', action='store_true',
