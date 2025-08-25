@@ -1019,7 +1019,7 @@ def train_step(forward_step_func, data_iterator,
 
 def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_rate, iteration,
                  loss_scale, report_memory_flag, skipped_iter,
-                 grad_norm, params_norm, num_zeros_in_grad):
+                 grad_norm, params_norm, num_zeros_in_grad, moe_relu_sparsity, moe_relu_l1_reg_coeff):
     """Log training information such as losses, timing, ...."""
     args = get_args()
     timers = get_timers()
@@ -1163,6 +1163,18 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
                               args.consumed_train_samples)
             if wandb_writer:
                 wandb_writer.log({'params-norm': params_norm}, iteration)
+        if moe_relu_sparsity is not None:
+            writer.add_scalar('moe_relu_sparsity', moe_relu_sparsity, iteration)
+            writer.add_scalar('moe_relu_sparsity vs samples', moe_relu_sparsity,
+                              args.consumed_train_samples)
+            if wandb_writer:
+                wandb_writer.log({'moe_relu_sparsity': moe_relu_sparsity}, iteration)
+        if moe_relu_l1_reg_coeff is not None:
+            writer.add_scalar('moe_relu_l1_reg_coeff', moe_relu_l1_reg_coeff, iteration)
+            writer.add_scalar('moe_relu_l1_reg_coeff vs samples', moe_relu_l1_reg_coeff,
+                              args.consumed_train_samples)
+            if wandb_writer:
+                wandb_writer.log({'moe_relu_l1_reg_coeff': moe_relu_l1_reg_coeff}, iteration)
         if args.log_memory_to_tensorboard:
             mem_stats = torch.cuda.memory_stats()
             writer.add_scalar(
@@ -1213,10 +1225,7 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         forward_elapsed = timers('forward-compute')._elapsed
         backward_elapsed = timers('backward-compute')._elapsed
         
-        # 添加调试信息
-        print_rank_last(f"DEBUG: forward_elapsed: {forward_elapsed}, backward_elapsed: {backward_elapsed}")
-        print_rank_last(f"DEBUG: log_interval: {args.log_interval}")
-        
+
         # 计算一个 iteration 的 forward 和 backward 时间（秒）
         # 这些是累积时间，所以直接使用
         forward_time = forward_elapsed
@@ -1293,6 +1302,12 @@ def training_log(loss_dict, total_loss_dict, learning_rate, decoupled_learning_r
         if params_norm is not None:
             log_string += f' params norm: {params_norm:.3f} |'
         
+
+
+        if moe_relu_sparsity is not None:
+            log_string += f' moe relu sparsity: {moe_relu_sparsity:.4f} |'
+        if moe_relu_l1_reg_coeff is not None:
+            log_string += f' moe relu l1 reg coeff: {moe_relu_l1_reg_coeff:.4E} |'
         # 添加MoE指标到日志输出
         moe_metrics = []
         #print_rank_last(f"DEBUG: total_loss_dict keys: {list(total_loss_dict.keys())}")
@@ -1731,6 +1746,10 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
             args.skipped_train_samples += batch_size
             continue
 
+        # Zero the sparsity buffer if using ReLU router
+        if config.moe_router_type == 'relu':
+            config.moe_relu_sparsity.zero_()
+
         # Run training step.
         args.curr_iteration = iteration
         ft_integration.on_training_step_start()
@@ -1742,6 +1761,27 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                        opt_param_scheduler,
                        config)
         ft_integration.on_training_step_end()
+
+        moe_relu_sparsity = None
+        moe_relu_l1_reg_coeff = None
+        # Update the l1 regularization coefficient if using ReLU router
+        if config.moe_router_type == 'relu':
+            # calculate the average sparsity
+            config.moe_relu_sparsity /= config.num_layers * num_microbatches
+            # average across all data parallel ranks
+            torch.distributed.all_reduce(config.moe_relu_sparsity, group=mpu.get_data_parallel_group(), op=torch.distributed.ReduceOp.SUM)
+            config.moe_relu_sparsity /= torch.distributed.get_world_size(group=mpu.get_data_parallel_group())
+            # sum across all pipeline parallel ranks
+            torch.distributed.all_reduce(config.moe_relu_sparsity, group=mpu.get_pipeline_model_parallel_group(), op=torch.distributed.ReduceOp.SUM)
+            # zeroth-order update to the coefficient based on the average sparsity
+            target_sparsity = 1 - config.moe_router_topk / config.num_moe_experts
+            if config.moe_relu_sparsity < target_sparsity:
+                config.moe_relu_l1_reg_coeff *= config.moe_relu_l1_reg_coeff_multiplier
+            else:
+                config.moe_relu_l1_reg_coeff /= config.moe_relu_l1_reg_coeff_multiplier
+            moe_relu_sparsity = config.moe_relu_sparsity.item()
+            moe_relu_l1_reg_coeff = config.moe_relu_l1_reg_coeff.item()
+
         if should_checkpoint:
             save_checkpoint_and_time(iteration, model, optimizer,
                                      opt_param_scheduler,
@@ -1805,7 +1845,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                                           decoupled_learning_rate,
                                           iteration, loss_scale,
                                           report_memory_flag, skipped_iter,
-                                          grad_norm, params_norm, num_zeros_in_grad)
+                                          grad_norm, params_norm, num_zeros_in_grad, moe_relu_sparsity, moe_relu_l1_reg_coeff)
 
         # Evaluation.
         if args.eval_interval and iteration % args.eval_interval == 0 and \

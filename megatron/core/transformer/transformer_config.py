@@ -353,9 +353,6 @@ class TransformerConfig(ModelParallelConfig):
     moe_max_expert_num: int = 64
     """最大专家数量，用于Top-Any门控的专家掩码"""
 
-    moe_adaptive_experts: bool = False
-    """是否启用自适应专家数量调整"""
-
     moe_gate_init_t: float = 1.0
     """GAMoE门控网络的初始温度参数"""
 
@@ -364,6 +361,18 @@ class TransformerConfig(ModelParallelConfig):
 
     moe_min_capacity: int = 1
     """最小专家容量要求"""
+
+    moe_use_gamoe_gate: bool = False
+    """是否使用GAMoE门控网络"""
+
+    moe_router_use_relu2: bool = False
+    """是否使用ReLU2激活函数"""
+
+    moe_relu_l1_reg_coeff_init: float = 1e-8
+    """Initial value of L1 regularization coefficient for ReLU routing (\lambda_0 in the paper)."""
+
+    moe_relu_l1_reg_coeff_multiplier: float = 1.2
+    """Multiplier for the L1 regularization coefficient for ReLU routing (\alpha in the paper)."""
 
     moe_grouped_gemm: bool = False
     """When there are multiple experts per rank, compress multiple local (potentially small) gemms

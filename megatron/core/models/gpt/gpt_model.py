@@ -176,6 +176,14 @@ class GPTModel(LanguageModule):
                 self.config, self.state_dict(), prefix=f'{type(self).__name__}_init_ckpt'
             )
 
+        # Special handling for ReMoE
+        if self.config.moe_router_type == 'relu':
+            moe_relu_l1_reg_coeff = torch.tensor(self.config.moe_relu_l1_reg_coeff_init, dtype=torch.float32, device=torch.cuda.current_device(), requires_grad=False)
+            self.register_buffer("moe_relu_l1_reg_coeff", moe_relu_l1_reg_coeff)
+            setattr(self.config, "moe_relu_l1_reg_coeff", moe_relu_l1_reg_coeff)
+            moe_relu_sparsity = torch.zeros(1, dtype=torch.float32, device=torch.cuda.current_device(), requires_grad=False)
+            setattr(self.config, "moe_relu_sparsity", moe_relu_sparsity)
+
     def set_input_tensor(self, input_tensor: Tensor) -> None:
         """Sets input tensor to the model.
 
@@ -329,3 +337,12 @@ class GPTModel(LanguageModule):
         ), f'Expected output layer extra state to be empty, got: {output_extra_state}'
 
         return sharded_state_dict
+
+    # override half() and bfloat16() to keep moe_relu_l1_reg_coeff in fp32
+    def half(self):
+        exclude_id = [id(self.moe_relu_l1_reg_coeff)] if hasattr(self, "moe_relu_l1_reg_coeff") else []
+        return self._apply(lambda t: t.half() if t.is_floating_point() and id(t) not in exclude_id else t)
+
+    def bfloat16(self):
+        exclude_id = [id(self.moe_relu_l1_reg_coeff)] if hasattr(self, "moe_relu_l1_reg_coeff") else []
+        return self._apply(lambda t: t.bfloat16() if t.is_floating_point() and id(t) not in exclude_id else t)

@@ -258,10 +258,12 @@ MOE_ARGS=(
 
 
     --moe-router-type topany
-    --moe-max-expert-num 64
+    --moe-max-expert-num 3
     --moe-gate-init-t 0.9
     --moe-use-optimized-topany
     --moe-min-capacity 1
+    --moe-router-enable-expert-bias
+    --moe-use-gamoe-gate
 
 )
 

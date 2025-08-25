@@ -2387,10 +2387,16 @@ def _add_moe_args(parser):
                        help='Temperature for router.')
     group.add_argument('--moe-router-top-p-threshold', type=float, default=0.9,
                        help='Top-p for router.')
+
+    group.add_argument('--moe-relu-l1-reg-coeff-init', type=float, default=1e-8,
+                       help='Initial value of L1 regularization coefficient for ReLU routing (\lambda_0 in the paper).')
+    group.add_argument('--moe-relu-l1-reg-coeff-multiplier', type=float, default=1.2,
+                       help='Multiplier for the L1 regularization coefficient for ReLU routing (\alpha in the paper).')
+
     
 
     group.add_argument('--moe-router-type', type=str, default='topk',
-                       choices=['topk', 'topany'],
+                       choices=['topk', 'topany', 'relu'],
                        help='Type of router to use. The default is "topk".')
     group.add_argument('--moe-max-expert-num', type=int, default=64,
                        help='Maximum number of experts for Top-Any router.')
@@ -2398,10 +2404,14 @@ def _add_moe_args(parser):
                        help='Enable adaptive expert number adjustment.')
     group.add_argument('--moe-gate-init-t', type=float, default=1.0,
                        help='Initial temperature for GAMoE gate.')
+    group.add_argument('--moe-use-gamoe-gate', action='store_true',
+                       help='Enable GAMoE gate for dynamic expert adjustment.')
     group.add_argument('--moe-use-optimized-topany', action='store_true',
                        help='Use optimized Top-Any router.')
     group.add_argument('--moe-min-capacity', type=int, default=1,
                        help='Minimum capacity for Top-Any router.')
+    group.add_argument('--moe-router-use-relu2', action='store_true',
+                       help='Use ReLU2 for router.')
 
 
 

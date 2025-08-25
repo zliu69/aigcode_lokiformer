@@ -1,7 +1,7 @@
 # Copyright (c) 2023, NVIDIA CORPORATION. All rights reserved.
 
 from .router import Router, TopKRouter, SharedTopKRouter
-from .topany_router import TopAnyRouter, GAMoEGateT, topanygating, topanygating_opt
+from .topany_router import TopAnyRouter, GAMoEGateT, topanygating_opt
 from .moe_layer import MoELayer, BaseMoELayer
 from .moe_layer_v2 import MoELayerV2
 from .experts import GroupedMLP, TEGroupedMLP, SequentialMLP
@@ -18,7 +18,6 @@ __all__ = [
     "SharedTopKRouter",
     "TopAnyRouter",
     "GAMoEGateT",
-    "topanygating",
     "topanygating_opt",
     "MoELayer",
     "BaseMoELayer",

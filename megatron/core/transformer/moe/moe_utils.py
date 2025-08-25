@@ -955,10 +955,11 @@ def save_moe_activation_metrics(
     tokens_per_expert: torch.Tensor,    # [num_experts] 当前层的每个专家获得的token数
     routing_probs: torch.Tensor,    # [num_tokens, num_experts] 概率
     num_experts: int,
+    routing_map: torch.Tensor = None,    # [num_tokens, num_experts] 路由映射
     sequence_partition_group=None,
 ):
     if layer_number is None:
-        return
+        return 
     
     # 添加调试信息
     from megatron.training import print_rank_0
@@ -966,8 +967,14 @@ def save_moe_activation_metrics(
         print_rank_0(f"DEBUG: save_moe_activation_metrics - routing_probs > 0 sum: {(routing_probs > 0).sum()}")
         print_rank_0(f"DEBUG: save_moe_activation_metrics - routing_probs sample: {routing_probs[0]}")
     
-    # 每个 token 激活的专家数（基于 routing_probs > 0）
-    experts_per_token = (routing_probs > 0).sum(dim=1)  # [num_tokens]
+    # 每个 token 激活的专家数 - 针对Top-Any的修复
+    if routing_map is not None:
+        # 对于Top-Any，使用routing_map来计算实际激活的专家数
+        experts_per_token = routing_map.sum(dim=1)  # [num_tokens]
+    else:
+        # 备用方案：基于 routing_probs > 0
+        experts_per_token = (routing_probs > 0).sum(dim=1)  # [num_tokens]
+    
     avg_experts_per_token = experts_per_token.float().mean()
     
     # if torch.rand(1) < 0.01:  # 1% 的概率打印调试信息
@@ -1045,19 +1052,41 @@ def save_moe_efficiency_metrics(
     num_experts: int,
     tokens_per_expert: torch.Tensor,
     routing_probs: torch.Tensor,
+    routing_map: torch.Tensor = None,  # 添加routing_map参数
     sequence_partition_group=None,
 ):
     if layer_number is None:
         return
 
     total_prob = routing_probs.sum(dim=0).float()
+    
+    # 检查并处理NaN/Inf值
+    if torch.isnan(total_prob).any() or torch.isinf(total_prob).any():
+        print(f"Warning: Found NaN/Inf in total_prob: {total_prob}")
+        total_prob = torch.where(torch.isnan(total_prob) | torch.isinf(total_prob), 
+                                torch.zeros_like(total_prob), total_prob)
+    
     if sequence_partition_group is not None and torch.distributed.is_initialized():
         torch.distributed.all_reduce(
             total_prob, op=torch.distributed.ReduceOp.SUM, group=sequence_partition_group
         )
+        
+        # 再次检查all_reduce后的结果
+        if torch.isnan(total_prob).any() or torch.isinf(total_prob).any():
+            print(f"Warning: Found NaN/Inf in total_prob after all_reduce: {total_prob}")
+            total_prob = torch.where(torch.isnan(total_prob) | torch.isinf(total_prob), 
+                                    torch.zeros_like(total_prob), total_prob)
 
-    # 真正激活的专家数
-    active_expert_cnt = (total_prob > 0).sum().float().clamp(min=1)
+    # 真正激活的专家数 - 针对Top-Any的修复算法
+    if routing_map is not None:
+        # 对于Top-Any，routing_map已经包含了实际的路由结果
+        # 计算每个专家是否被至少一个token路由到
+        expert_activation = routing_map.sum(dim=0) > 0  # [num_experts]
+        active_expert_cnt = expert_activation.sum().float().clamp(min=1)
+        
+    else:
+        # 备用方案：使用tokens_per_expert来判断
+        active_expert_cnt = (tokens_per_expert > 0).sum().float().clamp(min=1)
 
     total_computed_tokens = tokens_per_expert.sum().float()
     if sequence_partition_group is not None and torch.distributed.is_initialized():
@@ -1069,7 +1098,11 @@ def save_moe_efficiency_metrics(
     expert_utilization = active_expert_cnt / num_experts
     active_tokens = tokens_per_expert[total_prob > 0].float()
     avg_load = active_tokens.mean()
-    load_imbalance = active_tokens.std() / (avg_load + 1e-8)
+    # 修复：当只有一个活跃专家时，负载不平衡为0
+    if active_tokens.numel() <= 1:
+        load_imbalance = torch.tensor(0.0, device=active_tokens.device)
+    else:
+        load_imbalance = active_tokens.std() / (avg_load + 1e-8)
 
     metrics = {
         "computation_efficiency": computation_efficiency,
