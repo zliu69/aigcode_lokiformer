@@ -348,7 +348,7 @@ class TransformerConfig(ModelParallelConfig):
 
     # Top-Any门控相关配置
     moe_router_type: str = "topk"
-    """路由器类型，支持 "topk" 和 "topany" 两种模式"""
+    """路由器类型，支持 "topk" 和 "topany" relu dual三种模式"""
 
     moe_max_expert_num: int = 64
     """最大专家数量，用于Top-Any门控的专家掩码"""
@@ -383,6 +383,9 @@ class TransformerConfig(ModelParallelConfig):
     moe_use_legacy_grouped_gemm: bool = False
     """Use legacy GroupedMLP rather than TEGroupedMLP.
     Note: The legacy one will be deprecated soon."""
+
+    moe_router_layer_norm: bool = False
+    """Whether to use layer norm in the router."""
 
     moe_aux_loss_coeff: float = 0  # 1e-2 would be a good start value for load balance loss.
     """Scaling coefficient for the aux loss. A starting value of 1e-2 is recommended."""

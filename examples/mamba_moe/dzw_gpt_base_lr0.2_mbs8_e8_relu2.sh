@@ -260,7 +260,7 @@ MOE_ARGS=(
 
 
     --moe-router-type relu
-    --moe-relu-l1-reg-coeff-init 1e-6
+    --moe-relu-l1-reg-coeff-init 1e-8
     --moe-relu-l1-reg-coeff-multiplier 1.2
     --moe-router-use-relu2
 

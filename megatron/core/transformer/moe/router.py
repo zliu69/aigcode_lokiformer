@@ -916,10 +916,15 @@ class ReLURouter(Router):
         else:   
             probs = torch.relu(logits)
             routing_map = probs > 0
-        probs = probs / (probs.sum(dim=-1, keepdim=True) + 1e-4) if self.topk > 1 else probs
-        #probs = torch.softmax(probs, dim=-1, dtype=torch.float32)
-        ## todo:sigmoid
-        #   probs = torch.sigmoid(probs)
+        
+
+ 
+        # masked_logits = torch.where(routing_map, probs, torch.tensor(-1e9, device=probs.device, dtype=probs.dtype))
+        # probs = torch.softmax(masked_logits, dim=-1, dtype=torch.float32)
+        
+ 
+        # probs = torch.where(routing_map, probs, torch.tensor(0.0, device=probs.device, dtype=probs.dtype))
+
         if self.training and torch.is_grad_enabled():
             num_local_tokens_per_expert = routing_map.sum(dim=0)
             # Apply l1 regularization
@@ -1031,8 +1036,448 @@ class ReLURouter(Router):
         # Apply input jitter
         input = self.apply_input_jitter(input)
         logits = self.gating(input)
+
         logits = logits.view(-1, self.config.num_moe_experts)
+        ##v3
+        if hasattr(self.config, 'moe_router_layer_norm') and self.config.moe_router_layer_norm:
+            self.layer_norm = torch.nn.LayerNorm(logits.shape[-1], elementwise_affine=True)
+            logits = self.layer_norm(logits.to(dtype=self.config.params_dtype))
 
         scores, routing_map = self.routing(logits)
 
         return scores, routing_map
+
+
+class DualReLURouter(Router):
+    """Dual ReLU Router with separate training and inference routers.
+    
+    This router implements a dual-router architecture where:
+    - Training mode: Uses router_train for expert selection and router_infer for regularization loss
+    - Inference mode: Configurable routing strategy (infer_router, train_router, topk, topp)
+    
+    The dual-router design ensures:
+    1. During training: All experts get sufficient gradients through router_train
+    2. During inference: Flexible routing strategy selection for optimal performance
+    3. Regularization: router_infer learns sparse selection strategy through L1 regularization
+    
+    Inference routing strategies (controlled by moe_inference_routing_strategy):
+    - 'infer_router': Use router_infer with ReLU activation (default)
+    - 'train_router': Use router_train with ReLU activation
+    - 'topk': Use router_infer with top-k selection
+    - 'topp': Use router_infer with top-p sampling
+    """
+
+    def __init__(self, config: TransformerConfig) -> None:
+        """Initialize the dual relu router.
+
+        Args:
+            config (TransformerConfig): The configuration for the transformer model.
+        """
+        super().__init__(config=config)
+        self.topk = self.config.moe_router_topk
+        self.input_jitter = None
+        
+
+        if hasattr(self, 'weight'):
+            delattr(self, 'weight')
+        
+
+        self.router_train = self._create_router_module()
+        self.router_infer = self._create_router_module()
+        
+        # 将两个router模块注册为子模块，确保参数正确管理
+        self.add_module('router_train', self.router_train)
+        self.add_module('router_infer', self.router_infer)
+        
+        self.inference_routing_strategy = getattr(config, 'moe_inference_routing_strategy', 'infer_router')
+        # 可选值: 'infer_router', 'topk', 'topp', 'train_router'
+
+    def _create_router_module(self):
+        """创建一个独立的路由器模块，包含独立的权重"""
+        # 创建独立的权重参数
+        weight = torch.nn.Parameter(
+            torch.empty((self.num_experts, self.config.hidden_size), dtype=torch.float32)
+        )
+        if self.config.perform_initialization:
+            self.config.init_method(weight)
+        weight.data = weight.data.to(dtype=self.config.params_dtype)
+        setattr(weight, 'sequence_parallel', self.config.sequence_parallel)
+        
+        # 创建一个继承自nn.Module的类，确保参数正确注册
+        class RouterModule(torch.nn.Module):
+            def __init__(self, weight):
+                super().__init__()
+                self.weight = weight
+        
+        router_module = RouterModule(weight)
+        return router_module
+
+    def apply_input_jitter(self, input: torch.Tensor):
+        """Add noise to the input tensor.
+        Refer to https://arxiv.org/abs/2101.03961.
+
+        Args:
+            input (Tensor): Input tensor.
+
+        Returns:
+            Tensor: Jittered input.
+        """
+        if self.config.moe_input_jitter_eps is not None:
+            eps = self.config.moe_input_jitter_eps
+            if self.input_jitter is None:
+                self.input_jitter = torch.distributions.uniform.Uniform(
+                    torch.tensor(1.0 - eps, device=input.device),
+                    torch.tensor(1.0 + eps, device=input.device),
+                ).rsample
+            return input * self.input_jitter(input.shape)
+        else:
+            return input
+
+    def gating(self, input: torch.Tensor):
+        """Forward pass of the router gate (for compatibility with base class).
+        This method is overridden in DualReLURouter to use router_train by default.
+
+        Args:
+            input (torch.Tensor): Input tensor.
+
+        Returns:
+            torch.Tensor: Logits tensor from router_train.
+        """
+        return self.gating_with_router(input, self.router_train)
+
+    def gating_with_router(self, input: torch.Tensor, router_module):
+        """Forward pass of a specific router gate.
+
+        Args:
+            input (torch.Tensor): Input tensor.
+            router_module: The router module to use for gating.
+
+        Returns:
+            torch.Tensor: Logits tensor.
+        """
+        if router_module.weight.device.type == 'cpu':
+            # move weights to GPU
+            router_module.weight.data = router_module.weight.data.to(device=torch.cuda.current_device())
+        # Convert to specified datatype for routing computation if enabled
+        router_dtype = input.dtype
+        if self.config.moe_router_dtype == 'fp32':
+            router_dtype = torch.float32
+        elif self.config.moe_router_dtype == 'fp64':
+            router_dtype = torch.float64
+        logits = torch.nn.functional.linear(input.to(router_dtype), router_module.weight.to(router_dtype))
+
+        if hasattr(self.config, 'moe_router_layer_norm') and self.config.moe_router_layer_norm:
+
+            self.layer_norm = torch.nn.LayerNorm(logits.shape[-1], elementwise_affine=True)
+            logits = self.layer_norm(logits)
+
+        return logits
+
+    def compute_relu_outputs(self, logits: torch.Tensor, router_name: str = "train"):
+        """Compute ReLU outputs for a given router.
+
+        Args:
+            logits (torch.Tensor): Logits tensor after gating, shape: [num_tokens, num_experts].
+            router_name (str): Name of the router ("train" or "infer").
+
+        Returns:
+            probs (torch.Tensor): The probabilities of token to experts assignment.
+            routing_map (torch.Tensor): The mapping of token to experts assignment.
+        """
+        if self.config.moe_router_use_relu2:
+            probs = torch.relu(logits) ** 2
+            routing_map = probs > 0
+        else:   
+            probs = torch.relu(logits)
+            routing_map = probs > 0
+
+        return probs, routing_map
+
+    def compute_inference_routing(self, input: torch.Tensor):
+        """Compute routing for inference based on the configured strategy.
+        
+        Args:
+            input (torch.Tensor): Input tensor.
+            
+        Returns:
+            scores (torch.Tensor): The probabilities for expert selection.
+            routing_map (torch.Tensor): The routing map for expert selection.
+        """
+        if self.inference_routing_strategy == 'infer_router':
+            # 使用router_infer进行推理
+            infer_logits = self.gating_with_router(input, self.router_infer)
+            infer_logits = infer_logits.view(-1, self.config.num_moe_experts)
+            
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                infer_logits = gather_from_sequence_parallel_region(infer_logits)
+            
+            scores, routing_map = self.compute_relu_outputs(infer_logits, "infer")
+            
+        elif self.inference_routing_strategy == 'train_router':
+            # 使用router_train进行推理
+            train_logits = self.gating_with_router(input, self.router_train)
+            train_logits = train_logits.view(-1, self.config.num_moe_experts)
+            
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                train_logits = gather_from_sequence_parallel_region(train_logits)
+            
+            scores, routing_map = self.compute_relu_outputs(train_logits, "train")
+            
+        elif self.inference_routing_strategy == 'topk':
+            # 使用top-k策略进行推理
+            logits = self.gating_with_router(input, self.router_train)
+            logits = logits.view(-1, self.config.num_moe_experts)
+            
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                logits = gather_from_sequence_parallel_region(logits)
+            
+            # 使用top-k softmax
+            scores = torch.softmax(logits, dim=-1, dtype=torch.float32)
+            _, indices = torch.topk(scores, k=self.topk, dim=1)
+            routing_map = torch.zeros_like(scores).int().scatter(1, indices, 1).bool()
+            scores = scores * routing_map
+            
+        elif self.inference_routing_strategy == 'topp':
+            # 使用top-p策略进行推理
+            logits = self.gating_with_router(input, self.router_infer)
+            logits = logits.view(-1, self.config.num_moe_experts)
+            
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                logits = gather_from_sequence_parallel_region(logits)
+            
+
+            top_p_threshold = getattr(self.config, 'moe_router_top_p_threshold', 0.9)
+            temperature = getattr(self.config, 'moe_router_temperature', 1.0)
+            
+
+            scores, routing_map, _ = top_p_sampling_batched_all_sequence(
+                logits,
+                top_p_threshold=top_p_threshold,
+                temperature=temperature,
+                num_experts=self.num_experts
+            )
+
+        else:
+            raise ValueError(f"Unsupported inference routing strategy: {self.inference_routing_strategy}")
+            
+        return scores, routing_map
+
+    def apply_l1_reg(self, probs: torch.Tensor, num_local_tokens_per_expert: torch.Tensor, activation: torch.Tensor):
+        """Apply load balancing L1 regularization loss to the ReLU output.
+
+        Args:
+            probs (torch.Tensor): The probs output by the router for each token.
+                [num_tokens, num_experts]
+            num_local_tokens_per_expert (torch.Tensor): The number of tokens per expert.
+                [num_experts]
+            activation (torch.Tensor): The activation tensor to attach the gradient function to.
+
+        Returns:
+            torch.Tensor: The activation tensor with the attached gradient function.
+        """
+        l1_reg_coeff = self.config.moe_relu_l1_reg_coeff.item()
+
+        sequence_partition_group = None
+        if self.config.moe_token_dispatcher_type == "alltoall_seq":
+            sequence_partition_group = parallel_state.get_context_parallel_group()
+            l1_reg_coeff /= parallel_state.get_tensor_model_parallel_world_size()
+        else:
+            sequence_partition_group = parallel_state.get_tensor_and_context_parallel_group()
+
+        # L1 regularization with load balancing shares the same formula with switch load balancing loss:
+        # l1_reg = sum((probs_per_expert/num_tokens) *
+        # (tokens_per_expert/(num_tokens*topk))) * num_experts * l1_reg_coeff.
+        l1_reg = switch_load_balancing_loss_func(
+            probs,
+            num_local_tokens_per_expert,
+            self.topk,
+            l1_reg_coeff,
+            sequence_partition_group=sequence_partition_group,
+        )
+
+        save_to_aux_losses_tracker(
+            "l1_reg_loss",
+            l1_reg / l1_reg_coeff,
+            self.layer_number,
+            self.config.num_layers,
+            reduce_group=sequence_partition_group,
+        )
+        activation = MoEAuxLossAutoScaler.apply(activation, l1_reg)
+        return activation
+
+    def routing(self, logits: torch.Tensor):
+        """Dual ReLU routing function
+
+        Args:
+            logits (torch.Tensor): Logits tensor from router_train.
+
+        Returns:
+            train_scores (torch.Tensor): The probabilities from router_train for expert selection.
+            train_routing_map (torch.Tensor): The routing map from router_train.
+            infer_probs (torch.Tensor): The probabilities from router_infer for regularization (internal use only).
+            infer_routing_map (torch.Tensor): The routing map from router_infer (internal use only).
+        """
+        # 计算router_train的输出（用于专家选择）
+        train_scores, train_routing_map = self.compute_relu_outputs(logits, "train")
+        
+        # 计算router_infer的输出（用于正则化）
+        # 使用保存的输入重新计算infer_logits
+        infer_logits = self.gating_with_router(self._last_input, self.router_infer)
+        infer_logits = infer_logits.view(-1, self.config.num_moe_experts)
+        
+        if self.config.moe_token_dispatcher_type == "alltoall_seq":
+            infer_logits = gather_from_sequence_parallel_region(infer_logits)
+            
+        infer_probs, infer_routing_map = self.compute_relu_outputs(infer_logits, "infer")
+
+        # 在训练时应用L1正则化到router_infer的输出
+        if self.training and torch.is_grad_enabled():
+            num_local_tokens_per_expert = infer_routing_map.sum(dim=0)
+            # 应用l1正则化到infer_probs
+            infer_probs = self.apply_l1_reg(infer_probs, num_local_tokens_per_expert, activation=infer_probs)
+            # 记录稀疏度
+            sparsity = 1 - infer_routing_map.sum().float() / infer_routing_map.numel()
+            self.config.moe_relu_sparsity += sparsity
+
+        # 保存专家激活统计信息用于日志记录
+        sequence_partition_group = None
+        if self.config.moe_token_dispatcher_type == "alltoall_seq":
+            sequence_partition_group = parallel_state.get_context_parallel_group()
+        elif parallel_state.get_tensor_and_context_parallel_world_size() > 1:
+            sequence_partition_group = parallel_state.get_tensor_and_context_parallel_group()
+
+        # 使用train_routing_map进行指标记录（因为这是实际用于专家选择的）
+        current_tokens_per_expert = train_routing_map.sum(dim=0)
+        save_moe_activation_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            routing_map=train_routing_map,
+            tokens_per_expert=current_tokens_per_expert,
+            num_experts=self.num_experts,
+            routing_probs=train_scores,
+            sequence_partition_group=sequence_partition_group,
+        )
+
+        save_moe_routing_metrics(
+            layer_number=self.layer_number,
+            num_layers=self.config.num_layers,
+            routing_probs=train_scores,
+            routing_map=train_routing_map,
+            sequence_partition_group=sequence_partition_group,
+        )
+
+        return train_scores, train_routing_map, infer_probs, infer_routing_map
+
+    def forward(self, input: torch.Tensor):
+        """
+        Forward pass of the dual router.
+
+        Args:
+            input (torch.Tensor): Input tensor.
+
+        Returns:
+            scores (torch.Tensor): The probabilities for expert selection.
+            routing_map (torch.Tensor): The routing map for expert selection.
+        """
+        self.hidden = input.shape[-1]
+
+        self._last_input = input
+        
+        # 应用输入抖动
+        input = self.apply_input_jitter(input)
+        
+        if not self.training:
+
+            scores, routing_map = self.compute_inference_routing(input)
+            
+            # 保存指标
+            sequence_partition_group = None
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                sequence_partition_group = parallel_state.get_context_parallel_group()
+            elif parallel_state.get_tensor_and_context_parallel_world_size() > 1:
+                sequence_partition_group = parallel_state.get_tensor_and_context_parallel_group()
+
+            current_tokens_per_expert = routing_map.sum(dim=0)
+            save_moe_activation_metrics(
+                layer_number=self.layer_number,
+                num_layers=self.config.num_layers,
+                routing_map=routing_map,
+                tokens_per_expert=current_tokens_per_expert,
+                num_experts=self.num_experts,
+                routing_probs=scores,
+                sequence_partition_group=sequence_partition_group,
+            )
+
+            save_moe_routing_metrics(
+                layer_number=self.layer_number,
+                num_layers=self.config.num_layers,
+                routing_probs=scores,
+                routing_map=routing_map,
+                sequence_partition_group=sequence_partition_group,
+            )
+            
+            return scores, routing_map
+        else:
+            # 训练时确保两个router都参与计算
+            train_logits = self.gating_with_router(input, self.router_train)
+            train_logits = train_logits.view(-1, self.config.num_moe_experts)
+            
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                train_logits = gather_from_sequence_parallel_region(train_logits)
+            
+            # 确保router_infer也参与计算，即使只用于正则化
+            # 这样可以确保其参数获得梯度
+            infer_logits = self.gating_with_router(input, self.router_infer)
+            infer_logits = infer_logits.view(-1, self.config.num_moe_experts)
+            
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                infer_logits = gather_from_sequence_parallel_region(infer_logits)
+            
+            # 计算两个router的输出
+            train_scores, train_routing_map = self.compute_relu_outputs(train_logits, "train")
+            infer_probs, infer_routing_map = self.compute_relu_outputs(infer_logits, "infer")
+            
+            # 在训练时应用L1正则化到router_infer的输出
+            if torch.is_grad_enabled():
+                num_local_tokens_per_expert = infer_routing_map.sum(dim=0)
+                # 应用l1正则化到infer_probs，确保梯度回传
+                infer_probs = self.apply_l1_reg(infer_probs, num_local_tokens_per_expert, activation=infer_probs)
+                # 记录稀疏度
+                sparsity = 1 - infer_routing_map.sum().float() / infer_routing_map.numel()
+                self.config.moe_relu_sparsity += sparsity
+                
+                # 确保router_infer的参数参与梯度计算，但只通过正则化损失更新
+                # 使用detach()来阻止主要梯度流，只保留正则化梯度
+                if infer_probs.requires_grad:
+                    # 将infer_probs添加到计算图中，但使用detach()阻止主要梯度流
+                    # 这样infer_probs只通过正则化损失更新
+                    train_scores = train_scores + 0.0 * infer_probs
+            
+            # 保存指标
+            sequence_partition_group = None
+            if self.config.moe_token_dispatcher_type == "alltoall_seq":
+                sequence_partition_group = parallel_state.get_context_parallel_group()
+            elif parallel_state.get_tensor_and_context_parallel_world_size() > 1:
+                sequence_partition_group = parallel_state.get_tensor_and_context_parallel_group()
+
+            current_tokens_per_expert = train_routing_map.sum(dim=0)
+            save_moe_activation_metrics(
+                layer_number=self.layer_number,
+                num_layers=self.config.num_layers,
+                routing_map=train_routing_map,
+                tokens_per_expert=current_tokens_per_expert,
+                num_experts=self.num_experts,
+                routing_probs=train_scores,
+                sequence_partition_group=sequence_partition_group,
+            )
+
+            save_moe_routing_metrics(
+                layer_number=self.layer_number,
+                num_layers=self.config.num_layers,
+                routing_probs=train_scores,
+                routing_map=train_routing_map,
+                sequence_partition_group=sequence_partition_group,
+            )
+
+            # 返回train的输出，infer的输出用于内部正则化计算
+            return train_scores, train_routing_map

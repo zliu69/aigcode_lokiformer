@@ -2396,7 +2396,7 @@ def _add_moe_args(parser):
     
 
     group.add_argument('--moe-router-type', type=str, default='topk',
-                       choices=['topk', 'topany', 'relu'],
+                       choices=['topk', 'topany', 'relu', 'dual'],
                        help='Type of router to use. The default is "topk".')
     group.add_argument('--moe-max-expert-num', type=int, default=64,
                        help='Maximum number of experts for Top-Any router.')
@@ -2412,7 +2412,8 @@ def _add_moe_args(parser):
                        help='Minimum capacity for Top-Any router.')
     group.add_argument('--moe-router-use-relu2', action='store_true',
                        help='Use ReLU2 for router.')
-
+    group.add_argument('--moe-router-layer-norm', action='store_true',
+                       help='Use layer norm in the router.')
 
 
     group.add_argument('--jamba-use-upcycling', action='store_true',

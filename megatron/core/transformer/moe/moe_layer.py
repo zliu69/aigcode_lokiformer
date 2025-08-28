@@ -10,7 +10,7 @@ from megatron.core import parallel_state, tensor_parallel
 from megatron.core.transformer.mlp import MLPSubmodules
 from megatron.core.transformer.module import MegatronModule
 from megatron.core.transformer.moe.legacy_a2a_token_dispatcher import MoEAlltoAllSEQTokenDispatcher
-from megatron.core.transformer.moe.router import TopKRouter, ReLURouter
+from megatron.core.transformer.moe.router import TopKRouter, ReLURouter, DualReLURouter
 from megatron.core.transformer.moe.topany_router import TopAnyRouter
 from megatron.core.transformer.moe.token_dispatcher import (
     MoEAllGatherTokenDispatcher,
@@ -91,8 +91,10 @@ class MoELayer(BaseMoELayer):
             self.router = TopAnyRouter(config=self.config)
         elif router_type == 'topk':
             self.router = TopKRouter(config=self.config)
-        else:
+        elif router_type == 'relu':
             self.router = ReLURouter(config=self.config)
+        elif router_type == 'dual':
+            self.router = DualReLURouter(config=self.config)
 
 
         # Initialize token dispatcher

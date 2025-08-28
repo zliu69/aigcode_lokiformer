@@ -961,7 +961,6 @@ def save_moe_activation_metrics(
     if layer_number is None:
         return 
     
-    # 添加调试信息
     from megatron.training import print_rank_0
     if torch.rand(1) < 0.0005: 
         print_rank_0(f"DEBUG: save_moe_activation_metrics - routing_probs > 0 sum: {(routing_probs > 0).sum()}")
@@ -969,7 +968,7 @@ def save_moe_activation_metrics(
     
     # 每个 token 激活的专家数 - 针对Top-Any的修复
     if routing_map is not None:
-        # 对于Top-Any，使用routing_map来计算实际激活的专家数
+
         experts_per_token = routing_map.sum(dim=1)  # [num_tokens]
     else:
         # 备用方案：基于 routing_probs > 0

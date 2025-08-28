@@ -177,7 +177,7 @@ class GPTModel(LanguageModule):
             )
 
         # Special handling for ReMoE
-        if self.config.moe_router_type == 'relu':
+        if self.config.moe_router_type == 'relu' or self.config.moe_router_type == 'dual':
             moe_relu_l1_reg_coeff = torch.tensor(self.config.moe_relu_l1_reg_coeff_init, dtype=torch.float32, device=torch.cuda.current_device(), requires_grad=False)
             self.register_buffer("moe_relu_l1_reg_coeff", moe_relu_l1_reg_coeff)
             setattr(self.config, "moe_relu_l1_reg_coeff", moe_relu_l1_reg_coeff)

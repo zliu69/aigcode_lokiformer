@@ -1747,7 +1747,7 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
             continue
 
         # Zero the sparsity buffer if using ReLU router
-        if config.moe_router_type == 'relu':
+        if config.moe_router_type == 'relu' or config.moe_router_type == 'dual':
             config.moe_relu_sparsity.zero_()
 
         # Run training step.
@@ -1765,8 +1765,9 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
         moe_relu_sparsity = None
         moe_relu_l1_reg_coeff = None
         # Update the l1 regularization coefficient if using ReLU router
-        if config.moe_router_type == 'relu':
+        if config.moe_router_type == 'relu' or config.moe_router_type == 'dual':
             # calculate the average sparsity
+            #print("### moe_relu_sparsity: {}\n".format(config.moe_relu_sparsity))
             config.moe_relu_sparsity /= config.num_layers * num_microbatches
             # average across all data parallel ranks
             torch.distributed.all_reduce(config.moe_relu_sparsity, group=mpu.get_data_parallel_group(), op=torch.distributed.ReduceOp.SUM)
@@ -1779,6 +1780,10 @@ def train(forward_step_func, model, optimizer, opt_param_scheduler,
                 config.moe_relu_l1_reg_coeff *= config.moe_relu_l1_reg_coeff_multiplier
             else:
                 config.moe_relu_l1_reg_coeff /= config.moe_relu_l1_reg_coeff_multiplier
+            
+            # 防止L1正则化系数爆炸，设置上限
+            max_l1_reg_coeff = 5e-1  # 设置一个合理的上限
+            config.moe_relu_l1_reg_coeff = torch.clamp(config.moe_relu_l1_reg_coeff, max=max_l1_reg_coeff)
             moe_relu_sparsity = config.moe_relu_sparsity.item()
             moe_relu_l1_reg_coeff = config.moe_relu_l1_reg_coeff.item()
 
