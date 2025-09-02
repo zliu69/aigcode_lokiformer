@@ -43,4 +43,4 @@ examples/gpt3/checkpoints/
 examples/mixtral/checkpoints/
 
 # 忽略所有 .doc 文件，但排除 doc/folder/notes.doc
-# !doc/folder/notes.doc
+# !doc/folder/notes.doc*.tar.gz
