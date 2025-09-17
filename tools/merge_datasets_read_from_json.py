@@ -149,7 +149,13 @@ def main():
         mmap_file = indexed_dataset._MMapBinReader(prefix + '.bin')
         idx_file = indexed_dataset._IndexReader(prefix + '.idx', False)
 
-        for sample_idx in sample_ids_lst[idx]:
+        # for sample_idx in sample_ids_lst[idx]:
+        for sample_idx in tqdm(
+                    sample_ids_lst[idx],
+                    desc=f"Sampling {os.path.basename(prefix)}",
+                    unit="doc",
+                    leave=False          # 完成后自动清除，避免外层进度条刷屏
+            ):
             token_ids = torch.tensor(mmap_file.read(idx_file.dtype, idx_file.sequence_lengths[sample_idx], idx_file.sequence_pointers[sample_idx]))
             builder.add_document([token_ids], [idx_file.sequence_lengths[sample_idx]])
 

@@ -95,7 +95,7 @@ case "${MODEL_SCALE}" in
         ;;
     "60b")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        CONTEXT_PARALLEL_SIZE=2
+        CONTEXT_PARALLEL_SIZE=1
         EXPERT_MODEL_PARALLEL_SIZE=2
         PIPELINE_MODEL_PARALLEL_SIZE=2
         NUM_LAYERS=8
@@ -114,11 +114,10 @@ esac
 # DATA_DIR="/sharedata/sy/data/matrix-206b/"
 DATA_PATH="
 /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/ChineseWebText2_0.75_0.056_0
-/sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/DCLM-pro_0.6_tokens_0.0167_0
-/sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/PreSelect-100B_0.5_sampled_0.0513_0
-/sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/Retrieve-Pile_0.5_sampled_0.025_0
 "
-
+# /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/DCLM-pro_0.6_tokens_0.0167_0
+# /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/PreSelect-100B_0.5_sampled_0.0513_0
+# /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/Retrieve-Pile_0.5_sampled_0.025_0
 # /sharedata/zimoliu/data/res_stage_256k/long_context/long_DCLM_pro_1.0_0
 # /sharedata/zimoliu/data/res_stage_256k/long_context/long_arxiv_1.0_0
 # /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/fineweb-edu-chinese-V2.1-4-5_1.0_0.114_0
@@ -259,9 +258,9 @@ mkdir -p ${WANDB_DIR}
 # export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 
-# SEQ_LEN=4096
+SEQ_LEN=4096
 # SEQ_LEN=65536
-SEQ_LEN=16384
+# SEQ_LEN=16384
 TRAIN_SAMPLES=168000  # 200b tokens
 LR_WARMUP_SAMPLES=1600
 LR_DECAY_SAMPLES=166400  # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
@@ -406,7 +405,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 1
+    --micro-batch-size 4
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256

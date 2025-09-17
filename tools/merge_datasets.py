@@ -140,7 +140,7 @@ def get_args():
     group.add_argument(
         "--max-file-size",
         type=int,
-        default=500 * 1024 * 1024 * 1024,  # 500 GB
+        default=50 * 1024 * 1024 * 1024,  # 500 GB
         help="Maximum size of a single output file in bytes"
     )
 

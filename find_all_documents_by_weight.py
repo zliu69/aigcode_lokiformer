@@ -2,6 +2,7 @@
 import os
 import sys
 import random
+from tqdm import tqdm 
 import json
 from megatron.core.datasets import indexed_dataset
 
@@ -50,7 +51,8 @@ def sample_idx_from_bin_file_list(bin_file_list, sample_weight):
     """
     
     sampled_data = []
-    for pref in bin_file_list:
+    # for pref in bin_file_list:
+    for pref in tqdm(bin_file_list, desc="Sampling documents"):
         if sample_weight > 1.0:
             num_documents_to_sample = int(sample_weight)
         else:

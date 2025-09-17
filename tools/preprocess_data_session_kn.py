@@ -94,7 +94,10 @@ class Encoder(object):
                 if "source" in data and "identity" in data["source"]:
                     return {}, {}, 0
                 if isinstance(session[0], dict) and "query" in session[0] and "response" in session[0]:
-                    sentence = "<|im_start|>system\n{}<|im_end|>\n".format(data["system"])
+                    if "system" in data:
+                        sentence = "<|im_start|>system\nYou are a helpful assistant.\n{}<|im_end|>\n".format(data["system"])
+                    else:
+                        sentence = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n"
                     for turn in session:
                         sentence = sentence + "<|im_start|>user\n{}<|im_end|>\n".format(turn["query"])
                         sentence = sentence + "<|im_start|>assistant\n{}<|im_end|>\n".format(turn["response"])
