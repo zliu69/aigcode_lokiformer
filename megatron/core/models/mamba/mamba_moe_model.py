@@ -2,6 +2,7 @@
 
 from typing import Literal, Optional
 import torch
+torch.set_printoptions(sci_mode=False) 
 from torch import Tensor
 from contextlib import nullcontext
 from megatron.core import InferenceParams, parallel_state, tensor_parallel
@@ -212,6 +213,8 @@ class MambaMoEModel(LanguageModule):
             # intermediate stage of pipeline
             # decoder will get hidden_states from encoder.input_tensor
             decoder_input = None
+        
+        # print("### MambaMoEModel forward rank: {}, self.pre_process: {}, decoder_input: {}, position_ids: {}\n".format(torch.distributed.get_rank(), self.pre_process, decoder_input, position_ids,))
 
         rotary_pos_emb = None
         if self.position_embedding_type == 'rope':
@@ -250,10 +253,16 @@ class MambaMoEModel(LanguageModule):
             return hidden_states
 
         # logits and loss
-        output_weight = None
-        if self.share_embeddings_and_output_weights:
-            output_weight = self.shared_embedding_or_output_weight()
-        logits, _ = self.output_layer(hidden_states, weight=output_weight)
+        # output_weight = None
+        # if self.share_embeddings_and_output_weights:
+        #     output_weight = self.shared_embedding_or_output_weight()
+        # print("### MambaMoEModel forward rank: {}, post process input: {}, shape: {},  self.output_layer.weight: {}, self.output_layer.weight shape:  {}\n".format(torch.distributed.get_rank(), hidden_states, hidden_states.shape, self.output_layer.weight, self.output_layer.weight.shape))
+        # print("### MambaMoEModel forward rank: {}, post process input 43-48: {}, shape: {}\n".format(torch.distributed.get_rank(), hidden_states[43:48], hidden_states[43:48].shape))
+
+        # logits, _ = self.output_layer(hidden_states, weight=output_weight)
+        logits = torch.nn.functional.linear(hidden_states, self.output_layer.weight, None)
+        # print("### MambaMoEModel forward rank: {}, post process output: {}, shape: {}\n".format(torch.distributed.get_rank(), logits, logits.shape))
+        # print("### MambaMoEModel forward rank: {}, post process output 43-48: {}, shape: {}\n".format(torch.distributed.get_rank(), logits[43:48], logits[43:48].shape))
 
         if labels is None:
             # [s b h] => [b s h]

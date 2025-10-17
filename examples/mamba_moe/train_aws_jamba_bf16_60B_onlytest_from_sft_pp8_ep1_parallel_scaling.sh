@@ -191,14 +191,16 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000"
+# EXP_NAME="jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000"
+EXP_NAME="jamba_60b_aws_oh_pp8_ep4_efa_512k_sft_v1_16node_ckpt75000"
 GROUP_NAME="jamba_fp8_stage_annealing_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
 # CHECKPOINT_DIR="./checkpoints/${EXP_NAME}"
 CHECKPOINT_SAVE_DIR="/sharedata/zimoliu/ckpts/${EXP_NAME}"
-CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_or_pp8_ep4_efa_sft_v2_8node"
+# CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_or_pp8_ep4_efa_sft_v2_8node"
+CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_oh_pp8_ep4_efa_512k_sft_v1_16node"
 # CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_test_cp1_pp8_ep4_v5"
 DATACACHE_DIR="./data-cache/${EXP_NAME}"
 TENSORBOARD_DIR="./tensorboard/${EXP_NAME}"
@@ -241,7 +243,8 @@ GPT_MODEL_ARGS=(
     # --no-position-embedding
     --seq-length $SEQ_LEN
     --max-position-embeddings $SEQ_LEN
-    --original-max-position-embeddings 131072
+    # --original-max-position-embeddings 131072
+    --original-max-position-embeddings 524288
     # --rotary-base 10000
     --attention-backend fused # Can use (flash/fused/unfused/local)
     # --use-flash-attn 
@@ -280,7 +283,8 @@ GPT_MODEL_ARGS=(
     --qk-head-dim 128
     --qk-pos-emb-head-dim 64
     --v-head-dim 128
-    --rotary-base 5000000
+    # --rotary-base 5000000
+    --rotary-base 100000000
 
     # knowledge block
     --use-knowledge-block

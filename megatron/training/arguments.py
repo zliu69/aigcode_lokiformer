@@ -2418,6 +2418,15 @@ def _add_moe_args(parser):
     group.add_argument('--hybrid-mlp-moe', action='store_true',
                        help='Enable hybrid mlp & moe in hybrid mamba.')
 
+    # Vae
+    group.add_argument('--vae-latent-size', type=int, default=1536,
+                       help='Vae latent size.')
+    
+    #fk 
+    group.add_argument('--kl-loss-scale', type=float, default=0.001,
+                       help='kl_loss_scale')
+   
+
     return parser
 
 def _add_mla_args(parser):

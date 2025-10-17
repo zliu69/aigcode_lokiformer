@@ -41,17 +41,18 @@ export PATH=$CUDA_PATH/bin:$PATH
 sysctl -w fs.file-max=102400
 ulimit -n 65536
 sysctl -w vm.max_map_count=262144
-MODEL_SCALE="60b"
+MODEL_SCALE="356M"
 case "${MODEL_SCALE}" in
     "356M")
         TENSOR_MODEL_PARALLEL_SIZE=1
-        EXPERT_MODEL_PARALLEL_SIZE=8
+        EXPERT_MODEL_PARALLEL_SIZE=1
         PIPELINE_MODEL_PARALLEL_SIZE=1
+        CONTEXT_PARALLEL_SIZE=1
         NUM_LAYERS=16
         HIDDEN_SIZE=1024
-        FFN_HIDDEN_SIZE=4096
+        FFN_HIDDEN_SIZE=2048
         NUM_ATTENTION_HEADS=8
-        GLOBAL_BATCH_SIZE=1024
+        GLOBAL_BATCH_SIZE=128
         ;;
     "1.2b") 
         TENSOR_MODEL_PARALLEL_SIZE=1
@@ -117,6 +118,8 @@ DATA_PATH="
 /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/DCLM-pro_0.6_tokens_0.0167_0
 /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/PreSelect-100B_0.5_sampled_0.0513_0
 /sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/Retrieve-Pile_0.5_sampled_0.025_0
+/sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/fineweb-edu-chinese-V2.1-4-5_1.0_0.114_0
+/sharedata/zimoliu/data/res_stage_256k/all_sampled_256k_20b/long_opencoder_sampled_0.111_0
 "
 
 # /sharedata/zimoliu/data/res_stage_256k/long_context/long_DCLM_pro_1.0_0
@@ -210,7 +213,7 @@ export NCCL_TIMEOUT=600
 # export NODE_RANK=1
 # export WORLD_SIZE=$(($GPUS_PER_NODE*$NUM_NODES))
 # 从环境变量中读取值
-GPUS_PER_NODE=${GPUS_PER_NODE:-8}
+GPUS_PER_NODE=${GPUS_PER_NODE:-1}
 # MASTER_ADDR=${MASTER_ADDR:-"localhost"}
 MASTER_IP=${MASTER_IP:-"localhost"}
 MASTER_PORT=${MASTER_PORT:-6000}
@@ -233,9 +236,9 @@ export NNODES=$NUM_NODES
 export WORLD_SIZE=$WORLD_SIZE
 
 
-PROJECT_DIR="jamba_aws_b200_test"
-EXP_NAME="jamba_aws_h200_gpt_test_v1"
-GROUP_NAME="jamba_aws_b200_test"
+PROJECT_DIR="aws_b200_exp"
+EXP_NAME="gpt_base_350m_v1"
+GROUP_NAME="aws_b200_aigcoder_2.0"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
@@ -262,9 +265,9 @@ mkdir -p ${WANDB_DIR}
 SEQ_LEN=4096
 # SEQ_LEN=65536
 # SEQ_LEN=16384
-TRAIN_SAMPLES=168000  # 200b tokens
-LR_WARMUP_SAMPLES=1600
-LR_DECAY_SAMPLES=166400  # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
+TRAIN_SAMPLES=3840000  # 20b tokens
+LR_WARMUP_SAMPLES=38400
+LR_DECAY_SAMPLES=3801600  # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
 # LR_DECAY_SAMPLES=409497600
 # LR_WARMUP_SAMPLES=102400
 # # LR_DECAY_SAMPLES=409574400 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
@@ -288,14 +291,14 @@ GPT_MODEL_ARGS=(
     --num-attention-heads $NUM_ATTENTION_HEADS
     # --group-query-attention
     # --num-query-groups 8
-    --normalization RMSNorm
+    --normalization LayerNorm
     --position-embedding-type rope
     # --no-position-embedding
     --seq-length $SEQ_LEN
     --max-position-embeddings $SEQ_LEN
     --original-max-position-embeddings $SEQ_LEN
     # --rotary-base 10000
-    --attention-backend fused # Can use (flash/fused/unfused/local)
+    --attention-backend unfused # Can use (flash/fused/unfused/local)
     # --use-flash-attn 
     # --vocab-size 151936
     --tokenizer-type HuggingFaceTokenizer
@@ -322,7 +325,7 @@ GPT_MODEL_ARGS=(
 
     # --add-qkv-bias
     --disable-bias-linear
-    --untie-embeddings-and-output-weights
+    # --untie-embeddings-and-output-weights
     # --cross-entropy-loss-fusion
 
     # mla
@@ -386,10 +389,10 @@ MOE_ARGS=(
     
 )
 
-MAMBA_ARGS=(
-    --hybrid-attention-ratio 0.25
-    --hybrid-mlp-ratio 0.5
-)
+# MAMBA_ARGS=(
+#     --hybrid-attention-ratio 0.25
+#     --hybrid-mlp-ratio 0.5
+# )
 # GPT_MODEL_ARGS=(
 #     --num-layers 32 
 #     --hidden-size 4096 
@@ -406,7 +409,7 @@ DISTRIBUTED_ARGS=(
 )
 
 TRAINING_ARGS=(
-    --micro-batch-size 8
+    --micro-batch-size 4
     --global-batch-size $GLOBAL_BATCH_SIZE 
     # --global-batch-size 32
     # --global-batch-size 256
@@ -424,18 +427,18 @@ TRAINING_ARGS=(
     --bf16
     # --fp8-format e4m3
     # --fp8-format hybrid
-    # --lr 1.72e-4
+    --lr 1e-3
     # --lr-decay-style linear 
-    # --min-lr 0.72e-4
-    --lr 8e-5
-    --lr-decay-style constant
+    --min-lr 3e-4
+    # --lr 8e-5
+    --lr-decay-style cosine
     # --min-lr 0.8e-4
     --distributed-backend nccl
     # --recompute-activations
 
-    --recompute-granularity full
-    --recompute-method uniform
-    --recompute-num-layers 1
+    # --recompute-granularity full
+    # --recompute-method uniform
+    # --recompute-num-layers 1
 
     # --distribute-saved-activations
    
@@ -450,8 +453,8 @@ TRAINING_ARGS=(
     # --account-for-embedding-in-pipeline-split
     # --account-for-loss-in-pipeline-split
     # --skip-train
-    --no-load-optim
-    --no-load-rng
+    # --no-load-optim
+    # --no-load-rng
     # --override-opt_param-scheduler
 )
 
@@ -489,7 +492,7 @@ DATA_ARGS=(
 EVAL_AND_LOGGING_ARGS=(
     --log-interval 10
     --save-interval 25000000
-    --eval-interval 25000000
+    --eval-interval 1000
     --save $CHECKPOINT_SAVE_DIR 
     --load $CHECKPOINT_LOAD_DIR 
     --eval-iters 32
@@ -509,7 +512,7 @@ EVAL_AND_LOGGING_ARGS=(
 
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"  
 
-torchrun ${DISTRIBUTED_ARGS[@]} ../../pretrain_gpt.py \
+CUDA_VISIBLE_DEVICES=0 torchrun ${DISTRIBUTED_ARGS[@]} ../../pretrain_gpt.py \
     ${GPT_MODEL_ARGS[@]} \
     ${MOE_ARGS[@]} \
     ${MAMBA_ARGS[@]} \

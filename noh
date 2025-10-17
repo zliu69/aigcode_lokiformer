@@ -1,0 +1,4 @@
+dt=`date +%Y%m%d.%H%M`
+# node_rank=${NODE_RANK:-"unknown"}
+logfile=./logs/${1}.${dt}.log
+`nohup python ${1}.py > ${logfile} 2>&1 &`

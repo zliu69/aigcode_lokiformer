@@ -791,7 +791,7 @@ class TEDotProductAttention(te.pytorch.DotProductAttention):
             attention_bias_kwargs = dict(
                 core_attention_bias_type='post_scale_bias', core_attention_bias=attention_bias
             )
-
+        # print("### TEDotProductAttention attn_mask_type.name: {}, attention_mask: {}, self.te_forward_mask_type: {}\n".format(attn_mask_type.name, attention_mask, self.te_forward_mask_type))
         if self.te_forward_mask_type:
             if qkv_format == 'thd' and is_te_min_version("1.7.0"):
                 # thd format uses flash attention with cuDNN kernel which requires is_padding=True,
@@ -814,6 +814,7 @@ class TEDotProductAttention(te.pytorch.DotProductAttention):
             core_attn_out = super().forward(
                 query, key, value, attention_mask, **attention_bias_kwargs, **packed_seq_kwargs
             )
+        # print("### TEDotProductAttention layer {}, query: {}, shape: {}, key: {}, shape: {}, value: {}, shape: {}, core_attn_out: {}, shape: {}, qkv_format: {}\n".format(self.layer_number, query, query.shape, key, key.shape, value, value.shape, core_attn_out, core_attn_out.shape, qkv_format))
 
         if self.config.apply_rope_fusion and qkv_format == 'bshd':
             return core_attn_out.transpose(0, 1)

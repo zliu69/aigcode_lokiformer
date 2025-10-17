@@ -428,8 +428,14 @@ class TransformerConfig(ModelParallelConfig):
     knowledge_block_heads_dim: int = None
     """Knowledge block attention heads dimension."""
 
+    kv_lora_rank: int = 1024
+    """Rank of Key and Value tensors' low rank representation."""
+
     hybrid_mlp_moe: bool = False
     """Enable hybrid mlp & moe in hybrid mamba."""
+
+    vae_latent_size: Optional[int] = None
+    """Vae latebt size."""
 
     ##################
     # Context Parallel

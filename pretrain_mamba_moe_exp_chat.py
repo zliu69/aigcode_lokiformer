@@ -46,7 +46,7 @@ from megatron.core.models.mamba.jamba_layer_specs import get_jamba_stack_spec
 # import transformers
 
 stimer = StragglerDetector()
-
+torch.set_printoptions(sci_mode=False) 
 # args = get_args()
 # local_tokenizer = transformers.AutoTokenizer.from_pretrained(
 #             pretrained_model_name_or_path="/sharedata/zyf/models/Qwen2.5-1.5B-Instruct", 

@@ -10,7 +10,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 from typing import Union
-
+import torch
+torch.set_printoptions(sci_mode=False) 
 from torch import Tensor, nn
 from megatron.training import print_rank_0
 
@@ -1137,29 +1138,32 @@ class MambaMoEStackV3(MegatronModule):
                 )
             else:
                 for layer, symbol, idx in zip(self.layers, self.layer_type_list, range(len(self.layer_type_list))):
-                    # hidden_states = layer(
-                    #     hidden_states,
-                    #     attention_mask,
-                    #     inference_params=inference_params,
-                    #     rotary_pos_emb=rotary_pos_emb,
-                    # )
-                    hidden_states, context = layer(
-                        hidden_states=hidden_states,
-                        attention_mask=attention_mask,
-                        context=context,
-                        context_mask=context_mask,
-                        rotary_pos_emb=rotary_pos_emb,
-                        attention_bias=attention_bias,
+                    hidden_states = layer(
+                        hidden_states,
+                        attention_mask,
                         inference_params=inference_params,
-                        packed_seq_params=packed_seq_params,
+                        rotary_pos_emb=rotary_pos_emb,
                     )
+                    # if idx == 3:
+                    #     hidden_states, context = layer(
+                    #         hidden_states=hidden_states,
+                    #         attention_mask=attention_mask,
+                    #         context=context,
+                    #         context_mask=context_mask,
+                    #         rotary_pos_emb=rotary_pos_emb,
+                    #         attention_bias=attention_bias,
+                    #         inference_params=inference_params,
+                    #         packed_seq_params=packed_seq_params,
+                    #     )
 
+                    # print("### MambaMoEStackV3 forward rank: {}, layer_idx: {}, hidden_states: {}\n".format(torch.distributed.get_rank(), idx, hidden_states))
                 if isinstance(hidden_states, tuple):
                     hidden_states = hidden_states[0]
 
         # Final layer norm.
         if self.post_process and self.post_layer_norm:
             hidden_states = self.final_norm(hidden_states)
+            # print("### rank:{} JambaDoEModel forward hidden_states after final_layernorm: {}\n".format(torch.distributed.get_rank(), hidden_states))
 
         # Ensure that the tensor passed between pipeline parallel stages is
         # viewless. See related notes in TransformerBlock and TransformerLayer

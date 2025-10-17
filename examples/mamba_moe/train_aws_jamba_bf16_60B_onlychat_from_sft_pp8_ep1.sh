@@ -191,15 +191,17 @@ export WORLD_SIZE=$WORLD_SIZE
 
 
 PROJECT_DIR="mamba_moe"
-EXP_NAME="jamba_60B_k_v6_1node_pp8_ep1_official_ckpt38000_chat"
+# EXP_NAME="jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000_chat"
+EXP_NAME="jamba_60B_512k_1node_pp8_ep1_official_ckpt750000_chat"
 GROUP_NAME="jamba_fp8_stage_annealing_test"
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
 # CHECKPOINT_DIR="./checkpoints/${EXP_NAME}"
 CHECKPOINT_SAVE_DIR="/sharedata/zimoliu/ckpts/${EXP_NAME}"
-CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000"
-# CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_sft1_test_cp1_pp8_ep4_v5"
+# CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000"
+
+CHECKPOINT_LOAD_DIR="/sharedata/zimoliu/ckpts/jamba_60b_aws_oh_pp8_ep4_efa_512k_sft_v1_16node_ckpt75000"
 DATACACHE_DIR="./data-cache/${EXP_NAME}"
 TENSORBOARD_DIR="./tensorboard/${EXP_NAME}"
 WANDB_DIR="./wandb/${EXP_NAME}"
@@ -212,7 +214,7 @@ mkdir -p ${WANDB_DIR}
 # export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 
-SEQ_LEN=4096
+SEQ_LEN=64
 TRAIN_SAMPLES=409600000  # 1600b tokens
 LR_WARMUP_SAMPLES=102400
 LR_DECAY_SAMPLES=409574400 # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
@@ -241,7 +243,8 @@ GPT_MODEL_ARGS=(
     # --no-position-embedding
     --seq-length $SEQ_LEN
     --max-position-embeddings $SEQ_LEN
-    --original-max-position-embeddings 131072
+    # --original-max-position-embeddings 131072
+    --original-max-position-embeddings 524288
     # --rotary-base 10000
     --attention-backend fused # Can use (flash/fused/unfused/local)
     # --use-flash-attn 
@@ -280,7 +283,8 @@ GPT_MODEL_ARGS=(
     --qk-head-dim 128
     --qk-pos-emb-head-dim 64
     --v-head-dim 128
-    --rotary-base 5000000
+    # --rotary-base 5000000
+    --rotary-base 100000000
 
     # knowledge block
     --use-knowledge-block
@@ -389,7 +393,7 @@ TRAINING_ARGS=(
     # --defer-embedding-wgrad-compute
     # --wgrad-deferral-limit 8
     # --transformer-impl local
-    # --no-persist-layer-norm
+    --no-persist-layer-norm
 
     # --account-for-embedding-in-pipeline-split
     # --account-for-loss-in-pipeline-split
@@ -397,8 +401,8 @@ TRAINING_ARGS=(
     --no-load-optim
     --no-load-rng
     --do-chat
-    --do-chat-topk 0
-    --do-chat-topp 0.85
+    --do-chat-topk 1
+    --do-chat-topp 0.0
     --do-chat-temperature 0.98
 
 )

@@ -117,7 +117,8 @@ def _apply_rotary_pos_emb_bshd(
     # second part is sine component, need to change signs with _rotate_half method
     cos_ = (torch.cos(freqs) * mscale).to(t.dtype)
     sin_ = (torch.sin(freqs) * mscale).to(t.dtype)
-
+    # print("### ds yarn forward after repeat cos: {} cos shape: {} sin: {} sin shape: {}\n".format(cos_, cos_.shape, sin_, sin_.shape))
+    # print("### ds yarn forward after repeat t: {} t shape: {}\n".format(t, t.shape))
     t = (t * cos_) + (_rotate_half(t, rotary_interleaved) * sin_)
     return torch.cat((t, t_pass), dim=-1)
 

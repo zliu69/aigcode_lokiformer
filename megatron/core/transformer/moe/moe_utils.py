@@ -464,6 +464,8 @@ def topk_softmax_with_capacity(
               the number of local tokens assigned to each expert before dropping and padding.
     """
     assert logits.dim() == 2, f"Expected 2D logits [num_tokens, num_experts], got {logits.dim()}."
+    # print("### topk_softmax_with_capacity logits: {}, shape: {}\n".format(logits, logits.shape))
+
     num_tokens, num_experts = logits.shape
 
     def compute_topk(scores, topk, num_groups=None, group_topk=None):
@@ -494,6 +496,8 @@ def topk_softmax_with_capacity(
             scores = torch.gather(scores, dim=1, index=top_indices).type_as(logits)
         else:
             scores, top_indices = compute_topk(scores, topk, num_groups, group_topk)
+            # print("### self.top_k: {}, topk_ids: {}, topk_weights: {}\n".format(topk, top_indices, scores))
+
         probs = scores / (scores.sum(dim=-1, keepdim=True) + 1e-20) if topk > 1 else scores
     else:
         raise ValueError(f"Invalid score_function: {score_function}")

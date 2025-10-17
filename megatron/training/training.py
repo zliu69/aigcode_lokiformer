@@ -21,7 +21,7 @@ import time
 # The earliest we can measure the start time.
 _TRAIN_START_TIME = time.time()
 import torch
-
+torch.set_printoptions(sci_mode=False) 
 from megatron.core import mpu, tensor_parallel
 from megatron.core.utils import (
     check_param_hashes_across_dp_replicas,
@@ -458,21 +458,21 @@ def pretrain(
 
         iteration = args.iteration
 
-    if args.do_valid:
-        prefix = f'iteration {iteration} on validation set'
-        evaluate_and_print_results(prefix, forward_step_func,
-                                   valid_data_iterator, model,
-                                   iteration, process_non_loss_data_func, config,
-                                   verbose=True, write_to_tensorboard=not args.skip_train,
-                                   non_loss_data_func=non_loss_data_func)
+    # if args.do_valid:
+    #     prefix = f'iteration {iteration} on validation set'
+    #     evaluate_and_print_results(prefix, forward_step_func,
+    #                                valid_data_iterator, model,
+    #                                iteration, process_non_loss_data_func, config,
+    #                                verbose=True, write_to_tensorboard=not args.skip_train,
+    #                                non_loss_data_func=non_loss_data_func)
 
-    if args.do_test:
-        prefix = f'iteration {iteration} on test set'
-        evaluate_and_print_results(prefix, forward_step_func,
-                                   test_data_iterator, model,
-                                   iteration, process_non_loss_data_func, config,
-                                   verbose=True, write_to_tensorboard=not args.skip_train,
-                                   non_loss_data_func=non_loss_data_func)
+    # if args.do_test:
+    #     prefix = f'iteration {iteration} on test set'
+    #     evaluate_and_print_results(prefix, forward_step_func,
+    #                                test_data_iterator, model,
+    #                                iteration, process_non_loss_data_func, config,
+    #                                verbose=True, write_to_tensorboard=not args.skip_train,
+    #                                non_loss_data_func=non_loss_data_func)
         
     if args.do_chat:
         print("### doing  chat\n")
@@ -1962,6 +1962,7 @@ def chat(forward_step_func,
     # make validation batch size independent from training batch size
     eval_batch_size = args.global_batch_size
     window_size = args.seq_length
+    # window_size = 128
     # eval_num_microbatches = eval_batch_size // \
     #     (args.micro_batch_size * args.data_parallel_size)
     # 全局预分配（假设 batch=1，vocab=50257）
@@ -1981,43 +1982,45 @@ def chat(forward_step_func,
     
     print("### doing caht with length {} ===============================================\n".format(window_size))
     while True:
-        should_stop = torch.tensor([0], dtype=torch.long, device=torch.cuda.current_device())
-
-        if mpu.is_pipeline_first_stage() and mpu.get_tensor_model_parallel_rank() == 0:
-                #and torch.distributed.get_rank()==0
-            user_input = input("[Input]: ")
-            
-            # print("### input tokens: {}\n".format(context_tokens_tensor))
-            user_input_format = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n".format(user_input)
-            context_tokens_tensor, context_length_tensor = tokenize_prompts_local(
-                        prompts=[user_input_format], tokens_to_generate=window_size, add_BOS=False,
-                        data_parallel=False, rank=torch.distributed.get_rank()
-                        )
-            context_length = int(context_length_tensor.item())
-        else:
-            context_tokens_tensor = None
-            context_length_tensor = None
-
         with torch.no_grad():
+            should_stop = torch.tensor([0], dtype=torch.long, device=torch.cuda.current_device())
+
+            if mpu.is_pipeline_first_stage() and mpu.get_tensor_model_parallel_rank() == 0:
+                    #and torch.distributed.get_rank()==0
+                user_input = input("[Input]: ")
+                
+                # print("### input tokens: {}\n".format(context_tokens_tensor))
+                user_input_format = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n".format(user_input)
+                context_tokens_tensor, context_length_tensor = tokenize_prompts_local(
+                            prompts=[user_input_format], tokens_to_generate=window_size, add_BOS=False,
+                            data_parallel=False, rank=torch.distributed.get_rank()
+                            )
+                context_length = int(context_length_tensor.item())
+                # print("### input tokens: {}\n".format(context_tokens_tensor))
+            else:
+                context_tokens_tensor = None
+                context_length_tensor = None
+
+        
             iteration = 0
             if verbose:
                 print_rank_0(f'Evaluating on {args.eval_iters * eval_batch_size} samples')
-            while iteration < window_size:
+            while iteration < window_size - 2:
                 if mpu.is_pipeline_first_stage() and mpu.get_tensor_model_parallel_rank() == 0:
                     if iteration > 0 :
-                        print("### rank: {}, iteration: {}, new_sample detokenized: {}\n".format(torch.distributed.get_rank(), iteration, local_tokenizer.batch_decode([new_sample], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
+                        # print("### rank: {}, iteration: {}, new_sample detokenized: {}\n".format(torch.distributed.get_rank(), iteration, local_tokenizer.batch_decode([new_sample], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
                         # user_input_format = user_input_format + local_tokenizer.batch_decode([new_sample], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]
                         context_tokens_tensor[0, context_length] = new_sample
                         context_length = context_length + 1
                         # print("### rank: {}, iteration: {}, user_input: {}\n".format(torch.distributed.get_rank(),iteration, user_input_format))
-                        print("### rank: {}, iteration: {}, user_input: {}\n".format(torch.distributed.get_rank(),iteration, local_tokenizer.batch_decode(context_tokens_tensor[:, :context_length], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
+                        # print("### rank: {}, iteration: {}, user_input: {}\n".format(torch.distributed.get_rank(),iteration, local_tokenizer.batch_decode(context_tokens_tensor[:, :context_length], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
                         
                         
                     # user_input_format = "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n".format(user_input)
 
                     
                     # print("### rank: {}, iteration: {}, input tokens: {}, context_length: {}\n".format(torch.distributed.get_rank(), iteration, context_tokens_tensor, context_length))
-                    print("### rank: {}, iteration: {}, context_length: {}\n".format(torch.distributed.get_rank(), iteration, context_length))
+                    # print("### rank: {}, iteration: {}, context_length: {}\n".format(torch.distributed.get_rank(), iteration, context_length))
                 
                 
                 # if verbose:
@@ -2075,7 +2078,7 @@ def chat(forward_step_func,
                     # print("### rank: {}, forward_data_store: {}, dtype; {}\n".format(torch.distributed.get_rank(), forward_data_store, forward_data_store[0].dtype))
                     # output_tensor = 
                     logits = forward_data_store[0].contiguous().to(torch.float32)
-                    # print("### rank: {}, logits:{}, logits shape: {}, dtype:{}\n".format(torch.distributed.get_rank(), logits, logits.shape, logits.dtype))
+                    # print("### is_pipeline_last_stage rank: {}, logits:{}, logits shape: {}, dtype:{}\n".format(torch.distributed.get_rank(), logits, logits.shape, logits.dtype))
 
                     # last_token_logits = logits[:, context_length_tensor, :]
                     # new_sample = sample(last_token_logits,
@@ -2112,7 +2115,7 @@ def chat(forward_step_func,
                                         temperature=args.do_chat_temperature,
                                         vocab_size=151680)
                     print("### rank: {}, new_sample token: {}\n".format(torch.distributed.get_rank(), new_sample))
-                    if int(new_sample.item()) == 151645:
+                    if int(new_sample.item()) == 151645 or (window_size - context_length == 2):
                         print("### rank: {}, stop\n".format(torch.distributed.get_rank()))
                         print("[total output]: {}\n".format(local_tokenizer.batch_decode(context_tokens_tensor[:, :context_length], clean_up_tokenization_spaces=False, spaces_between_special_tokens=False)[0]))
                         should_stop.fill_(1)

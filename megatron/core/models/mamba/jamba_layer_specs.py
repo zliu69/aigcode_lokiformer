@@ -113,17 +113,19 @@ def get_jamba_stack_spec(config: TransformerConfig, use_transformer_engine: bool
             module=MambaMOELayer,
             submodules=MambaMOELayerSubmodules(
                 norm=TENorm,
+                # norm=LNImpl,
                 mixer=ModuleSpec(
                     module=MambaMixer,
                     submodules=MambaMixerSubmodules(
                         in_proj=TEColumnParallelLinear if use_transformer_engine else ColumnParallelLinear,
                         out_proj=TERowParallelLinear if use_transformer_engine else RowParallelLinear,
-                        # in_proj=TEColumnParallelLinear if use_transformer_engine else ColumnParallelLinear,
-                        # out_proj=TERowParallelLinear if use_transformer_engine else RowParallelLinear,
+                        # in_proj=ColumnParallelLinear,
+                        # out_proj=RowParallelLinear,
                     ),
                 ),
                 mamba_bda=get_bias_dropout_add,
                 pre_mlp_layernorm=TENorm,
+                # pre_mlp_layernorm=LNImpl,
                 mlp=mlp,
                 mlp_bda=get_bias_dropout_add,
             ),
@@ -320,6 +322,7 @@ def get_gpt_layer_with_transformer_engine_spec(
                 module=TransformerLayerV2,
                 submodules=TransformerLayerSubmodulesV2(
                     input_layernorm=TENorm,
+                    # input_layernorm=LNImpl,
                     self_attention=ModuleSpec(
                         module=MLASelfAttentionV2,
                         params={"attn_mask_type": AttnMaskType.causal},
@@ -358,12 +361,14 @@ def get_gpt_layer_with_transformer_engine_spec(
                     ),
                     self_attn_bda=get_bias_dropout_add,
                     pre_mlp_layernorm=TENorm,
+                    # pre_mlp_layernorm=LNImpl,
                     mlp=mlp,
                     mlp_bda=get_bias_dropout_add,
                     knowledge_attention=ModuleSpec(
                         module=KnowledgeAttention,
                         submodules=KnoledgeAttentionSubmodules(
                             kn_layernorm=TENorm,
+                            # kn_layernorm=LNImpl,
                             kn_up_proj=TEColumnParallelLinear,
                             core_attention=TEDotProductAttention,
                             kn_att_out_proj=TERowParallelLinear,

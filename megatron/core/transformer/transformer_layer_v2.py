@@ -6,7 +6,7 @@ from typing import Dict, Optional, Union
 
 import torch
 import torch.distributed
-
+torch.set_printoptions(sci_mode=False) 
 from megatron.core import parallel_state, tensor_parallel
 from megatron.core.dist_checkpointing.mapping import ShardedStateDict
 from megatron.core.dist_checkpointing.utils import apply_prefix_mapping
@@ -465,15 +465,22 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
 
         # Residual connection.
         residual = hidden_states
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, hidden_states input: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states))
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, hidden_states input 41 - 48: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states[41:48]))
 
         # Convolution for attention input.
         if self.conv1d:
             # if causal_conv1d_fn is None:
             hidden_states = self.conv1d(hidden_states.permute(1, 2, 0))[:, :, :-(self.config.conv_attention_kernel_size - 1)].permute(2, 0, 1).contiguous()
             # print("### conv1d output: {}\n".format(hidden_states))
+                
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, hidden_states after conv1d: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states))
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, hidden_states after conv1d 41 - 48: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states[41:48 ]))
 
         # Optional Input Layer norm
         input_layernorm_output = self.input_layernorm(hidden_states)
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, input_layernorm_output after norm: {}\n".format(torch.distributed.get_rank(), self.layer_number, input_layernorm_output))
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, input_layernorm_output after norm 44 - 48: {}\n".format(torch.distributed.get_rank(), self.layer_number, input_layernorm_output[44:48 ]))
 
         # Self attention.
         if isinstance(self.self_attention, MLASelfAttentionV2) or isinstance(self.self_attention, MLASelfAttentionV3):
@@ -498,6 +505,9 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
                     packed_seq_params=packed_seq_params,
                 )
                 # print("### used kv compressed: {}\n".format(kv_compressed))
+                # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, attention_output_with_bias: {}, kv_compressed: {}\n".format(torch.distributed.get_rank(), self.layer_number, attention_output_with_bias, kv_compressed))
+                # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, attention_output_with_bias 44-48: {}, kv_compressed 44-48: {}\n".format(torch.distributed.get_rank(), self.layer_number, attention_output_with_bias[0][44:48], kv_compressed[44:48]))
+
             else:
                 attention_output_with_bias, _ = self.self_attention(
                     input_layernorm_output,
@@ -531,6 +541,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
             hidden_states = self.self_attn_bda(self.training, self.config.bias_dropout_fusion)(
                 attention_output_with_bias, residual, self.hidden_dropout
             )
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, hidden_states after attn bda: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states))
 
         # Residual connection.
         residual = hidden_states
@@ -561,18 +572,26 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
 
         # Optional Layer norm post the cross-attention.
         pre_mlp_layernorm_output = self.pre_mlp_layernorm(hidden_states)
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, pre_mlp_layernorm_output after pre_mlp_layernorm: {}\n".format(torch.distributed.get_rank(), self.layer_number, pre_mlp_layernorm_output))
 
         # Knowledge Layer before moe/mlp
         if self.knowledge_attention is not None and kv_compressed is not None:
+            # print("### layer {} pre_mlp_layernorm_output BEFORE: {}\n".format(self.layer_number, pre_mlp_layernorm_output))
+        
             knowledge_output_with_bias = self.knowledge_attention(kv_compressed)
+            # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, knowledge_output_with_bias: {}\n".format(torch.distributed.get_rank(), self.layer_number, knowledge_output_with_bias))
+
             with self.bias_dropout_add_exec_handler():
                 pre_mlp_layernorm_output = self.knowledge_attn_bda(self.training, self.config.bias_dropout_fusion)(
                     knowledge_output_with_bias, pre_mlp_layernorm_output, self.hidden_dropout
                 )
             # print("### used kn block output: {}\n".format(pre_mlp_layernorm_output))
+            # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, pre_mlp_layernorm_output after knowledge_attn_bda: {}\n".format(torch.distributed.get_rank(), self.layer_number, pre_mlp_layernorm_output))
 
         # MLP.
         mlp_output_with_bias = self.mlp(pre_mlp_layernorm_output)
+        # print("### layer {} pre_mlp_layernorm_output AFTER: {}\n".format(self.layer_number, pre_mlp_layernorm_output))
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, mlp_output_with_bias after mlp: {}\n".format(torch.distributed.get_rank(), self.layer_number, mlp_output_with_bias))
 
         # TODO: could we move `bias_dropout_add_exec_handler` itself
         # inside the module provided in the `bias_dropout_add_spec` module?
@@ -580,6 +599,7 @@ class TransformerLayerV2(MegatronModule, BaseTransformerLayerV2):
             hidden_states = self.mlp_bda(self.training, self.config.bias_dropout_fusion)(
                 mlp_output_with_bias, residual, self.hidden_dropout
             )
+        # print("### TransformerLayerV2 forward rank: {}, layer_num: {}, mlp_output_with_bias after mlp_bda: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states))
 
         # Jit compiled function creates 'view' tensor. This tensor
         # potentially gets saved in the MPU checkpoint function context,

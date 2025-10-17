@@ -71,6 +71,7 @@ class MultiLatentAttentionV2(Attention):
 
         mscale = _yarn_get_mscale(self.config.rotary_scaling_factor, self.config.mscale)
         self.softmax_scale = mscale * mscale / math.sqrt(self.q_head_dim)
+        # print("### self.q_head_dim: {}, mscale : {}, self.softmax_scale: {}\n".format(self.q_head_dim, mscale, self.softmax_scale))
 
         self.rotary_pos_emb = YarnRotaryEmbedding(
             self.config.qk_pos_emb_head_dim,
@@ -154,6 +155,7 @@ class MultiLatentAttentionV2(Attention):
         query, key, value, _, attn_mask_type = self._adjust_key_value_for_inference(
             inference_params, query, key, value, rotary_pos_emb=None
         )
+        # print("### MultiLatentAttentionV2 layer: {}, q: {}, k: {}, v: {}, shape: {}\n".format(self.layer_number, query, key, value, value.shape))
 
         # ==================================
         # core attention computation
@@ -172,6 +174,8 @@ class MultiLatentAttentionV2(Attention):
                 packed_seq_params=packed_seq_params,
                 attn_mask_type=attn_mask_type,
             )
+        # print("### MultiLatentAttentionV2 layer: {}, core_attn_out: {}, shape: {}\n".format(self.layer_number, core_attn_out, core_attn_out.shape))
+
         if self.config.attention_backend == AttnBackend.fused:
             s,b,_ = core_attn_out.shape
             core_attn_out = core_attn_out.view(s,b, -1, self.q_head_dim)[..., :self.config.v_head_dim].contiguous().flatten(2)
@@ -186,6 +190,7 @@ class MultiLatentAttentionV2(Attention):
         # Output. [sq, b, h]
         # =================
         output, bias = self.linear_proj(core_attn_out)
+        # print("### MultiLatentAttentionV2 layer: {}, output: {}, shape: {}\n".format(self.layer_number, output, output.shape))
 
         return (output, bias), kv_compressed
 
@@ -315,8 +320,16 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
 
         if self.config.q_lora_rank is not None:
             q_compressed, _ = self.linear_q_down_proj(hidden_states)
-            q_compressed = self.q_layernorm(q_compressed)
-            q, _ = self.linear_q_up_proj(q_compressed)
+            q_compressed = torch.nn.functional.linear(hidden_states, self.linear_q_down_proj.weight, None)
+            # print("### layer: {}, q after down proj: {}, shape: {}, self.q_a_proj.weight: {}, shape: {}\n".format(self.layer_number, q_compressed, q_compressed.shape, self.linear_q_down_proj.weight, self.linear_q_down_proj.weight.shape))
+            # print("### layer: {}, q after down proj 44-48: {}, shape: {}\n".format(self.layer_number, q_compressed[44:48], q_compressed[44:48].shape))
+
+            # q_compressed = self.q_layernorm(q_compressed)
+            # q, _ = self.linear_q_up_proj(q_compressed)
+            q = torch.nn.functional.linear(q_compressed, self.linear_q_up_proj.weight, None)
+            # print("### layer: {}, q after up proj: {}, shape: {}, self.q_b_proj.weight: {}, shape: {}\n".format(self.layer_number, q, q.shape, self.linear_q_up_proj.weight, self.linear_q_up_proj.weight.shape))
+            # print("### layer: {}, q after up proj 44-48: {}, shape: {}\n".format(self.layer_number, q[44:48], q[44:48].shape))
+
         else:
             # hidden_states:[s, b, 2048], q: [s, b, n * 192]
             q, _ = self.linear_q_proj(hidden_states)
@@ -330,6 +343,7 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
         q_no_pe, q_pos_emb = torch.split(
             q, [self.config.qk_head_dim, self.config.qk_pos_emb_head_dim], dim=-1
         )
+        # print("### layer: {}, q_no_pe: {}, q_no_pe shape: {}, q_pos_emb: {}, q_pos_emb shape: {}\n".format(self.layer_number, q_no_pe, q_no_pe.shape, q_pos_emb, q_pos_emb.shape ))
 
         # kv_combined: [s, b, 576]
         kv_combined, _ = self.linear_kv_down_proj(hidden_states)
@@ -338,13 +352,18 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
         kv_compressed, k_pos_emb = torch.split(
             kv_combined, [self.config.kv_lora_rank, self.config.qk_pos_emb_head_dim], dim=-1
         )
+        # print("### layer: {}, kv_compressed: {}, kv_compressed shape: {}, k_pos_emb: {}, k_pos_emb shape: {}\n".format(self.layer_number, kv_compressed, kv_compressed.shape, k_pos_emb, k_pos_emb.shape, k_pos_emb, k_pos_emb.shape ))
+
+        # print("### layer: {}, kv_a: {}\n".format(self.prefix, kv_compressed))
 
         # Gather the input from sequence parallel region
         if parallel_state.get_tensor_model_parallel_world_size() > 1:
             k_pos_emb = gather_from_sequence_parallel_region(k_pos_emb)
 
         # kv: [s, b, 2048]
-        kv, _ = self.linear_kv_up_proj(self.kv_layernorm(kv_compressed))
+        # kv, _ = self.linear_kv_up_proj(self.kv_layernorm(kv_compressed))
+        kv, _ = self.linear_kv_up_proj(kv_compressed)
+        # print("### layer: {}, kv after linear_kv_up_proj, kv: {}, kv shape: {}\n".format(self.layer_number, kv, kv.shape))
 
         # kv: [s, b, n, 256]
         kv = kv.view(
@@ -353,9 +372,12 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
             self.num_attention_heads_per_partition,
             self.config.qk_head_dim + self.config.v_head_dim,
         )
+        # print("### layer: {}, kv after linear_kv_up_proj review, kv shape: {}\n".format(self.layer_number, kv.shape))
 
         # k_no_pe: [s, b, n, 128], value: [s, b, n, 128]
         k_no_pe, value = torch.split(kv, [self.config.qk_head_dim, self.config.v_head_dim], dim=-1)
+        
+        # print("### layer: {}, kv after linear_kv_up_proj review split, k_no_pe: {} k_no_pe shape: {}, value: {}, value shape: {}\n".format(self.layer_number, k_no_pe, k_no_pe.shape, value, value.shape))
 
         # rotary_pos_emb:[s, b, 1, 64]
         rotary_pos_emb = self.rotary_pos_emb(max_seq_len=self.config.max_position_embeddings)
@@ -380,6 +402,7 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
             cu_seqlens_kv = packed_seq_params.cu_seqlens_kv
         else:
             cu_seqlens_q = cu_seqlens_kv = None
+        # print("### layer: {}, q_pos_emb: {}, q_pe shape: {}, k_pos_emb: {}, k_pe shape: {}, rotary_pos_emb: {}, rotary_pos_emb shape: {}, cu_seqlens_q: {}, mscale: {}\n".format(self.layer_number, q_pos_emb, q_pos_emb.shape, k_pos_emb, k_pos_emb.shape, rotary_pos_emb, rotary_pos_emb.shape, cu_seqlens_q, mscale ))
 
         # q_pos_emb: [s, b, n, 64], k_pos_emb:[s, b, 1, 64]
         q_pos_emb = apply_rotary_pos_emb(
@@ -388,6 +411,7 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
         k_pos_emb = apply_rotary_pos_emb(
             k_pos_emb, rotary_pos_emb, config=self.config, cu_seqlens=cu_seqlens_kv, mscale=mscale
         )
+        # print("### layer: {}, q_pe after: {}, q_pe shape: {}, k_pe: {}, k_pe shape: {}\n".format(self.layer_number, q_pos_emb, q_pos_emb.shape, k_pos_emb, k_pos_emb.shape))
 
         # query: [s, b, n, 192]
         query = torch.cat([q_no_pe, q_pos_emb], dim=-1)
@@ -403,6 +427,9 @@ class MLASelfAttentionV2(MultiLatentAttentionV2):
             value = padding(value, key.size(-1))
 
         # return query, key, value
+        # print("### layer: {}, q: {}, k: {}, v: {}, kv_compressed: {}\n".format(self.layer_number, query, key, value, kv_compressed))
+        # print("### layer: {}, q 44-48: {}, k 44-48: {}, v 44-48: {}, kv_compressed 44-48: {}\n".format(self.layer_number, query[44:48], key[44:48], value[44:48], kv_compressed[44:48]))
+
         return query, key, value, kv_compressed
 
 class _Padding(torch.autograd.Function):

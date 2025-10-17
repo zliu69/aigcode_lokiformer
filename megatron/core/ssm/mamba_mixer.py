@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from typing import List, Optional, Union
 
 import torch
+torch.set_printoptions(sci_mode=False) 
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -284,13 +285,21 @@ class MambaMixer(MegatronModule):
 
         # (nheads_local)
         A = -torch.exp(self.A_log.float())
+        # print("### MambaMixer forawrd rank: {}, layer_num: {}, hidden_states before in proj: {}, shape: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states, hidden_states.shape))
 
         xz, _ = self.in_proj(hidden_states)
+        # print("### MambaMixer forawrd rank: {}, layer_num: {}, self.in_proj: {}, shape: {},  require grad: {}\n".format(torch.distributed.get_rank(), self.layer_number, self.in_proj.weight, self.in_proj.weight.shape, self.in_proj.weight.requires_grad))
+        # print("### MambaMixer forawrd rank: {}, layer_num: {}, inproj nn linear: {}\n".format(torch.distributed.get_rank(), self.layer_number, torch.nn.functional.linear(hidden_states, self.in_proj.weight, None)))
+        # print("### MambaMixer forawrd rank: {}, layer_num: {}, self.in_proj bias: {}\n".format(torch.distributed.get_rank(), self.layer_number, self.in_proj.bias))
+
+        # print("### MambaMixer forawrd rank: {}, layer_num: {}, xz: {}, shape: {}\n".format(torch.distributed.get_rank(), self.layer_number, xz, xz.shape))
 
         # transpose: l b pd --> b l pd
         xz = rearrange(xz, "l b d -> b l d").contiguous()
 
         if self.use_mem_eff_path and inference_params is None:
+            # print("### MambaMixer forawrd rank: {}, layer_num: {}, self.use_mem_eff_path: {}\n".format(torch.distributed.get_rank(), self.layer_number, self.use_mem_eff_path))
+
             assert ssm_state is None
 
             if self.conv1d.bias is not None:
@@ -313,9 +322,12 @@ class MambaMixer(MegatronModule):
                 ngroups=self.ngroups_local,
                 norm_before_gate=self.norm_before_gate,
             )
+            # print("### MambaMixer forawrd rank: {}, layer_num: {}, y before norm: {}, shape: {}\n".format(torch.distributed.get_rank(), self.layer_number, y, y.shape))
 
             if self.rmsnorm:
                 y = self.norm(y)
+                # print("### MambaMixer forawrd rank: {}, layer_num: {}, y after norm: {}, shape: {}\n".format(torch.distributed.get_rank(), self.layer_number, y, y.shape))
+
         else:
             z, xBC, dt = torch.split(
                 xz,
@@ -386,6 +398,7 @@ class MambaMixer(MegatronModule):
                 dt_softplus=True,
                 return_final_states=ssm_state is not None,
             )
+            # print("### MambaMixer forawrd rank: {}, layer_num: {}, y after mamba_chunk_scan_combined: {}\n".format(torch.distributed.get_rank(), self.layer_number, y))
 
             if ssm_state is not None:
                 y, last_state = y
@@ -394,6 +407,7 @@ class MambaMixer(MegatronModule):
             if self.rmsnorm:
                 y = rearrange(y, "b l h p -> b l (h p)").contiguous()
                 z = rearrange(z, "b l h p -> b l (h p)").contiguous()
+                # print("### MambaMixer forawrd rank: {}, layer_num: {}, y before norm: {}, shape: {}\nz before norm: {}, shape: {}\n".format(torch.distributed.get_rank(), self.layer_number, y, y.shape, z, z.shape))
                 y = self.norm(y, z)
             else:
                 y = rearrange(y, "b l h p -> b l (h p)").contiguous()

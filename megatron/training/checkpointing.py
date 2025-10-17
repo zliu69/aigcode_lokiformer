@@ -2287,6 +2287,7 @@ def load_checkpoint(model, optimizer, opt_param_scheduler, load_arg='load', stri
                 
                 else:
                     model[0].load_state_dict(state_dict['model'], strict=strict)
+                    # model[0].load_state_dict(state_dict['model'], strict=False)
                     # new_state_after = model[0].state_dict()
                 # for key in new_state_after:
                 #     if isinstance(new_state_after[key], torch.Tensor):

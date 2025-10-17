@@ -128,24 +128,29 @@ class MambaMOELayer(MegatronModule):
         """
 
         residual = hidden_states
+        # print("### MambaMOELayer forward rank: {}, layer_num: {}, input hidden_states: {}, shape: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states, hidden_states.shape))
         if self.residual_in_fp32:
             residual = residual.to(torch.float32)
 
         hidden_states = hidden_states.to(dtype=self.config.params_dtype)
         hidden_states = self.norm(hidden_states)
+        # print("### MambaMOELayer forward rank: {}, layer_num: {}, after norm hidden_states: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states))
 
         mixer_out_with_bias = self.mixer(hidden_states, inference_params=inference_params)
+        # print("### MambaMOELayer forward rank: {}, layer_num: {}, mixer_out_with_bias: {}\n".format(torch.distributed.get_rank(), self.layer_number, mixer_out_with_bias))
 
         with self.bias_dropout_add_exec_handler():
             hidden_states = self.mamba_bda(self.training, self.config.bias_dropout_fusion)(
                 mixer_out_with_bias, residual, self.hidden_dropout
             )
+        # print("### MambaMOELayer forward rank: {}, layer_num: {}, hidden_states after bda: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states))
 
         # Residual connection.
         residual = hidden_states
 
         # Optional Layer norm post the cross-attention.
         pre_mlp_layernorm_output = self.pre_mlp_layernorm(hidden_states)
+        # print("### MambaMOELayer forward rank: {}, layer_num: {}, pre_mlp_layernorm_output after mlp norm: {}\n".format(torch.distributed.get_rank(), self.layer_number, pre_mlp_layernorm_output))
 
         # Knowledge Layer before moe/mlp
         # if self.knowledge_attention is not None and kv_compressed is not None:
@@ -157,6 +162,7 @@ class MambaMOELayer(MegatronModule):
 
         # MLP.
         mlp_output_with_bias = self.mlp(pre_mlp_layernorm_output)
+        # print("### MambaMOELayer forward rank: {}, layer_num: {}, mlp_output_with_bias after mlp: {}\n".format(torch.distributed.get_rank(), self.layer_number, mlp_output_with_bias))
 
         # TODO: could we move `bias_dropout_add_exec_handler` itself
         # inside the module provided in the `bias_dropout_add_spec` module?
@@ -164,6 +170,7 @@ class MambaMOELayer(MegatronModule):
             hidden_states = self.mlp_bda(self.training, self.config.bias_dropout_fusion)(
                 mlp_output_with_bias, residual, self.hidden_dropout
             )
+        # print("### MambaMOELayer forward rank: {}, layer_num: {}, hidden_states after mlp_bda: {}\n".format(torch.distributed.get_rank(), self.layer_number, hidden_states))
 
         output = make_viewless_tensor(
             inp=hidden_states, requires_grad=hidden_states.requires_grad, keep_graph=True
