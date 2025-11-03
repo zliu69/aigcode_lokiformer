@@ -90,69 +90,16 @@ class Encoder(object):
             if (
                 "question" not in data 
                 or "response" not in data
-                # or "explanation" not in data
-            #     # or "director_names" not in data
-            #     # or "scriptwriter_names" not in data
-            #     # or "actor_names" not in data
-            #     # or "text_info" not in data
-            #     # or "类型" not in data
-            #     # or "制片国家/地区" not in data
-            #     # or "语言" not in data
-            #     # or "上映日期" not in data
-            #     # or "片长" not in data
-            #     # or "又名"  not in data
-            #     # or "comment" not in data
                 ):
             #     # or "input" not in data
                 print(data)
                 return {}, {}, 0
-            # sentence = "<|im_start|>" + "\n".join(["{}: {}".format(k, data[k]) for k in ["type_name", 
-            #                                                              "movie_name",
-            #                                                              "director_names",
-            #                                                              "scriptwriter_names",
-            #                                                              "actor_names",
-            #                                                              "text_info",
-            #                                                              "类型",
-            #                                                              "制片国家/地区",
-            #                                                              "语言",
-            #                                                              "上映日期",
-            #                                                              "片长",
-            #                                                              "又名" ,
-            #                                                              "comment"]]) + "<|im_end|>"
             data["system"] = "You are a helpful assistant." 
             sentence = "<|im_start|>system\n{}<|im_end|>\n".format(data["system"])
             sentence = sentence + "<|im_start|>user\n{}<|im_end|>\n".format(data["question"])
-                                                                                                        # data["A"],
-                                                                                                        # data["B"],
-                                                                                                        # data["C"],
-                                                                                                        # data["D"])
-            #                                                                 # + "\n" + data["input"])
             sentence = sentence + "<|im_start|>assistant\n{}<|im_end|>\n".format(data["response"])
             sentence = sentence + "<|endoftext|>"
-            # if isinstance(session, list):
-            #     if "source" in data and "identity" in data["source"]:
-            #         return {}, {}, 0
-            #     if "system" not in data:
-            #         data["system"] = "You are a helpful assistant. To answer the user's question, you first think about the reasoning process and then provide the user with the answer. The reasoning process and answer are enclosed within <think> </think> and <answer> </answer> tags, respectively, i.e., <think> reasoning process here </think> <answer> answer here </answer>."
-            #     #     print("data: {}\n".format(data))
-            #     #     return {}, {}, 0
-            #     if isinstance(session[0], dict) and "from" in session[0] and "value" in session[0]:
-            #         sentence = "<|im_start|>system\n{}<|im_end|>\n".format(data["system"])
-            #         # sentence = ""
-            #         for turn in session:
-            #             sentence = sentence + "<|im_start|>{}\n{}<|im_end|>\n".format(turn["from"], turn["value"])
-            #             if turn["from"] == "assistant":
-            #                 if "qwen3_235b" not in turn["info"]["source"]:
-            #                     return {}, {}, 0
-            #             # sentence = sentence + "<|im_start|>{}\n{}<|im_end|>\n".format(turn["response"])
-            #         sentence = sentence + "<|endoftext|>"
-            #         sentences = [sentence]
-            #     else:
-            #         sentences = session
-            # else:
-            #     sentences = [session]
-            # print(data)
-            # print(sentence)
+            
             sentences = [sentence]
             doc_ids = []
             sentence_lens = []
@@ -255,8 +202,6 @@ def get_args():
                        help='Path to input directory containing JSON or JSONL files')
     group.add_argument('--json-keys', nargs='+', default=['question'],
                        help='space separate listed of keys to extract from json')
-    group.add_argument('--split-sentences', action='store_true',
-                       help='Split documents into sentences.')
     group.add_argument('--keep-newlines', action='store_true',
                        help='Keep newlines between sentences when splitting.')
     group = parser.add_argument_group(title='tokenization process')
@@ -316,13 +261,6 @@ def check_files_exist(in_ss_out_names, key, num_partitions):
 
 def main():
     args = get_args()
-
-    if args.split_sentences:
-        if nltk_available:
-            nltk.download("punkt", quiet=True, download_dir=os.environ.get("NLTK_DATA"))
-        else:
-            raise Exception(
-                "nltk library required for sentence splitting is not available.")
 
     # Get all .json and .jsonl files in the input directory
     # input_files = glob.glob(os.path.join(args.input, "*.json")) + glob.glob(os.path.join(args.input, "*.jsonl"))
