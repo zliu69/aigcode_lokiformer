@@ -2,6 +2,7 @@ import os
 import torch
 import re
 import sys
+import argparse
 
 megatron_path = '/workspace/liyuchen/workspace/zm60b_sft/megatron_jamba'
 sys.path.append(megatron_path)
@@ -9,7 +10,13 @@ sys.path.append(megatron_path)
 # 定义相关路径和参数
 # checkpoint_dir = '/sharedata/zimoliu/code/zimo_jamba_66b_test/examples/mamba_moe/checkpoints/jamba_60B_te_1node_pp8_ep1_official_ckpt0/iter_0000000'
 # checkpoint_dir = '/sharedata/zimoliu/ckpts/jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000/iter_0000000'
-checkpoint_dir = '/sharedata/zimoliu/ckpts/jamba_60b_aws_oh_pp8_ep2_cp16_efa_512k_v1_32node_test/ep1_ver/iter_0000000'
+
+# 从外部传参获取 checkpoint_dir
+parser = argparse.ArgumentParser(description='Merge pipeline-parallel checkpoints by remapping layer indices.')
+parser.add_argument('--checkpoint_dir', required=True, help='Root directory containing per-PP-rank checkpoints')
+args = parser.parse_args()
+
+checkpoint_dir = os.path.join(args.checkpoint_dir, "iter_0000000")
 layer_num_pattern = re.compile(r'layers\.(\d+)')
 
 # 初始化一个列表来存储每个 checkpoint 的 state_dict

@@ -47,12 +47,8 @@ from megatron.core.models.mamba.jamba_layer_specs import get_jamba_stack_spec
 
 stimer = StragglerDetector()
 
-# args = get_args()
-# local_tokenizer = transformers.AutoTokenizer.from_pretrained(
-#             pretrained_model_name_or_path="/sharedata/zyf/models/Qwen2.5-1.5B-Instruct", 
-#             trust_remote_code=True,
-#         )
-# print("### local_tokenizer : {}\n".format(local_tokenizer))
+
+
 def count_parameters_in_layer(model, layer_name):
     num_params = 0
     for name, param in model.named_parameters():
@@ -102,21 +98,7 @@ def model_provider(pre_process=True, post_process=True) -> MambaMoEModel:
     assert args.use_legacy_models == False, "Mamba only supported in Mcore!"
     print_rank_0(f"args.spec: {args.spec}")
 
-    # if args.spec is not None:
-    #     mamba_moe_stack_spec = import_module(args.spec)
-    # else:
-    #     raise("You must provide a valid Mamba layer spec!")
-    # print_rank_0(f"@@@@@@@@@@@@@@@@ config before moe setting: {config}")
-    # # set moe related params here  -- method2
-    # config.num_moe_experts = 8
-    # # config.num_moe_experts = 16
-    # config.moe_router_topk = 2
-    # config.moe_router_load_balancing_type = "aux_loss"
-    # config.moe_grouped_gemm = True
-    # config.moe_aux_loss_coeff = 1e-2
-    # config.moe_token_dispatcher_type = "alltoall"
-    # config.moe_per_layer_logging = True
-    # print_rank_0(f"@@@@@@@@@@@@@@@@ config after moe setting: {config}")
+
     mamba_moe_stack_spec = get_jamba_stack_spec(
         config=config,
         use_transformer_engine=(args.transformer_impl == 'transformer_engine')
@@ -183,11 +165,6 @@ def get_batch(data_iterator):
     # slice batch along sequence dimension for context parallelism
     batch = get_batch_on_this_cp_rank(batch)
 
-    # print("### get batch batch: {}\n".format(batch))
-
-    # print("### get batch tokens: {}\n labels: {}\n".format(local_tokenizer.batch_decode(batch["tokens"]), local_tokenizer.batch_decode(batch["labels"])))
-    # print("### get batch tokens: {}\n labels: {}\n".format(batch["tokens"], batch["labels"]))
-    # print("### get batch tokens len : {}\n labels len: {}\n".format(len(batch["tokens"][0]), len(batch["labels"][0])))
 
     return batch.values()
 
@@ -332,10 +309,7 @@ def core_gpt_dataset_config_from_args(args):
     blend: Optional[Tuple[List[str], Optional[List[float]]]]
     blend_per_split: Optional[List[Optional[Tuple[List[str], Optional[List[float]]]]]]
     blend, blend_per_split = get_blend_and_blend_per_split(args)
-    # print_rank_0(f" == core_gpt_dataset_config_from_args blend: {blend}")
-    # print_rank_0(f" == core_gpt_dataset_config_from_args blend_per_split: {blend_per_split}")
-    # print("### core_gpt_dataset_config_from_args blend: {}\n".format(blend))
-    # print("### core_gpt_dataset_config_from_args blend_per_split: {}\n".format(blend_per_split))
+    
     
     return GPTDatasetConfig(
         random_seed=args.seed,
@@ -363,6 +337,9 @@ def train_valid_test_datasets_provider(train_val_test_num_samples):
         train_val_test_num_samples : A list containing the number of samples in train test and validation.
     """
     args = get_args()
+    
+    # Debug breakpoint: Uncomment the line below to set a breakpoint here
+    # import ipdb
 
     config = core_gpt_dataset_config_from_args(args)
 
@@ -387,7 +364,7 @@ def train_valid_test_datasets_provider(train_val_test_num_samples):
     # print("### train_valid_test_datasets_provider test_ds: {}\n".format(test_ds))
 
     print_rank_0("> finished creating GPT datasets ...")
-
+    # ipdb.set_trace()
     return train_ds, valid_ds, test_ds
 
 

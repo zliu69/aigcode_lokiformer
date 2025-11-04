@@ -236,9 +236,9 @@ def validate_args(args, defaults={}):
         assert args.spec[0] == 'local' , '--attention-backend local is only supported with --spec local'
 
     # Pipeline model parallel size.        
-    args.transformer_pipeline_model_parallel_size = args.pipeline_model_parallel_size
+    args.transformer_pipeline_model_parallel_size = args.pipeline_model_parallel_size # 4
 
-    args.data_parallel_size = args.world_size // total_model_size
+    args.data_parallel_size = args.world_size // total_model_size  # x//4
 
     if args.rank == 0:
         print('using world size: {}, data-parallel size: {}, '
@@ -405,7 +405,7 @@ def validate_args(args, defaults={}):
                 
         else:
             if args.num_layers is not None:
-                num_layers = args.num_layers
+                num_layers = args.num_layers # 30
                 transformer_pipeline_model_parallel_size = args.transformer_pipeline_model_parallel_size
                 if args.decoder_first_pipeline_num_layers:
                     num_layers -= args.decoder_first_pipeline_num_layers

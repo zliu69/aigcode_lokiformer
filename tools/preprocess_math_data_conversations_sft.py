@@ -13,6 +13,7 @@ import gzip
 import glob
 import torch
 import numpy as np
+import ipdb
 import multiprocessing
 try:
     import nltk
@@ -89,11 +90,13 @@ class Encoder(object):
         ids = {}
         lens = {}
         # for key in self.args.json_keys:
-        key = list(self.args.json_keys)[0]
+        key = list(self.args.json_keys)[0] # only one field messages/conversations
         session = data[key]
         full_ids = []
         label_ids = []
         sentence_lens = []
+        
+        
         if isinstance(session, list):  
             if isinstance(session[0], dict) and "from" in session[0] and "value" in session[0]:
                 data["system"] = "You are a helpful assistant." 
@@ -216,8 +219,14 @@ class Partition(object):
         fout = open(output_file_name, 'w')
 
         encoder = Encoder(self.args)
-        pool = multiprocessing.Pool(self.workers, initializer=encoder.initializer)
-        split_docs = pool.imap(encoder.split, fin, 32)
+        
+        # Debug mode: disable multiprocessing for single-step debugging
+        if getattr(self.args, 'debug', False):
+            encoder.initializer()
+            split_docs = map(encoder.split, fin)
+        else:
+            pool = multiprocessing.Pool(self.workers, initializer=encoder.initializer)
+            split_docs = pool.imap(encoder.split, fin, 32)
 
         proc_start = time.time()
         total_bytes_processed = 0
@@ -228,6 +237,10 @@ class Partition(object):
 
         fin.close()
         fout.close()
+        
+        if not getattr(self.args, 'debug', False):
+            pool.close()
+            pool.join()
 
 
     def process_json_file(self, file_name):
@@ -238,13 +251,19 @@ class Partition(object):
         startup_start = time.time()
         encoder = Encoder(self.args)
         tokenizer = build_tokenizer(self.args)
-        pool = multiprocessing.Pool(self.workers, initializer=encoder.initializer)
-        encoded_docs = pool.imap(encoder.encode, fin, 32)
+        
+        # Debug mode: disable multiprocessing for single-step debugging
+        if getattr(self.args, 'debug', False):
+            encoder.initializer()
+            encoded_docs = map(encoder.encode, fin)
+        else:
+            pool = multiprocessing.Pool(self.workers, initializer=encoder.initializer)
+            encoded_docs = pool.imap(encoder.encode, fin, 32)
 
         level = "document"
         if self.args.split_sentences:
             level = "sentence"
-
+        # ipdb.set_trace()
         output_bin_files = {}
         output_idx_files = {}
         builders = {}
@@ -271,7 +290,12 @@ class Partition(object):
 
         fin.close()
         builders[key].finalize(output_idx_files[key])
+        
+        if not getattr(self.args, 'debug', False):
+            pool.close()
+            pool.join()
 
+        print(f"total tokens: {sum(builders[key].sequence_lengths):,}.")
 
 def get_args():
     parser = argparse.ArgumentParser()
@@ -307,6 +331,8 @@ def get_args():
     group.add_argument('--keep-sequential-samples', action='store_true',
                        help='Ensure ordering of samples in .jsonl files is '
                             'preserved when using partitions>1.')
+    group.add_argument('--debug', action='store_true',
+                       help='Debug mode: disable multiprocessing for single-step debugging.')
     args = parser.parse_args()
     args.keep_empty = False
 
@@ -423,31 +449,42 @@ def main():
 
     # split sentences in partition files
     if args.split_sentences and not split_sentences_present:
-        processes = []
-        for name in in_ss_out_names:
-            p = multiprocessing.Process(target=partition.split_sentences,
-                                        args=((name['partition'], name['sentence_split']),))
-            p.start()
-            processes.append(p)
+        # Debug mode: call directly instead of creating processes
+        if getattr(args, 'debug', False):
+            for name in in_ss_out_names:
+                partition.split_sentences((name['partition'], name['sentence_split']))
+        else:
+            processes = []
+            for name in in_ss_out_names:
+                p = multiprocessing.Process(target=partition.split_sentences,
+                                            args=((name['partition'], name['sentence_split']),))
+                p.start()
+                processes.append(p)
 
-        for p in processes:
-            p.join()
+            for p in processes:
+                p.join()
 
         if args.partitions == 1:
             return
 
 
     # encode partition files in parallel
-    processes = []
     input_key = 'sentence_split' if args.split_sentences else 'partition'
-    for name in in_ss_out_names:
-        p = multiprocessing.Process(target=partition.process_json_file,
-                                    args=((name[input_key], name['output_prefix']),))
-        p.start()
-        processes.append(p)
+    
+    # Debug mode: call directly instead of creating processes
+    if getattr(args, 'debug', False):
+        for name in in_ss_out_names:
+            partition.process_json_file((name[input_key], name['output_prefix']))
+    else:
+        processes = []
+        for name in in_ss_out_names:
+            p = multiprocessing.Process(target=partition.process_json_file,
+                                        args=((name[input_key], name['output_prefix']),))
+            p.start()
+            processes.append(p)
 
-    for p in processes:
-        p.join()
+        for p in processes:
+            p.join()
 
     if args.partitions == 1:
         return
