@@ -66,4 +66,4 @@ for k in list(merged_state_dict.keys())[:10]:  # 打印前 10 个键作为示例
 # 保存合并后的 state_dict 到文件（可选）
 # torch.save(merged_state_dict, '/sharedata/zimoliu/code/zimo_jamba_66b_test/examples/mamba_moe/checkpoints/jamba_60B_te_1node_pp8_ep1_official_ckpt0/merged_model_state_dict.pt')
 # torch.save(merged_state_dict, '/workspace/zimoliu/ckpts/jamba_60B_128k_v6_1node_pp8_ep1_official_ckpt38000/merged_model_state_dict.pt')
-torch.save(merged_state_dict, '/workspace/zimoliu/ckpts/jamba_60b_aws_oh_pp8_ep2_cp16_efa_512k_v1_32node_test/merged_model_state_dict.pt')
+torch.save(merged_state_dict, f'/workspace/liyuchen/ckpts/{os.path.basename(args.checkpoint_dir)}/merged_model_state_dict.pt')

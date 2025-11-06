@@ -7,6 +7,8 @@ from functools import partial
 from typing import List, Optional, Tuple, Union
 
 from megatron.training import get_args
+print("import done.")
+
 from megatron.training import print_rank_0
 from megatron.training import get_timers
 from megatron.training import get_tokenizer
@@ -28,7 +30,6 @@ from megatron.training.utils import (
 from megatron.training.arguments import core_transformer_config_from_args
 from megatron.core.models.gpt.gpt_layer_specs import get_gpt_layer_with_transformer_engine_spec
 from megatron.core.models.mamba.mamba_layer_moe_specs import get_mamba_moe_stack_spec
-
 
 stimer = StragglerDetector()
 

@@ -13,7 +13,7 @@ import gzip
 import glob
 import torch
 import numpy as np
-import ipdb
+# import ipdb
 import multiprocessing
 try:
     import nltk
@@ -95,6 +95,7 @@ class Encoder(object):
         full_ids = []
         label_ids = []
         sentence_lens = []
+        full_text = []
         
         
         if isinstance(session, list):  
@@ -104,6 +105,7 @@ class Encoder(object):
                 sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                 full_ids.extend(sentence_ids)
                 label_ids.extend([-100] * len(sentence_ids))
+                full_text.append(sentence)
                 sentence_lens.append(len(sentence_ids))
                 # sentence = ""
                 for turn in session:
@@ -113,6 +115,7 @@ class Encoder(object):
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
                         label_ids.extend([-100] * len(sentence_ids))
+                        full_text.append(sentence)
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
                     elif turn["from"] == "gpt":
                         role = "assistant"
@@ -121,12 +124,14 @@ class Encoder(object):
                         full_ids.extend(sentence_ids)
                         label_ids.extend([-100] * len(sentence_ids))
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                        full_text.append(sentence)
 
                         sentence = "{}<|im_end|>\n".format(turn["value"])
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
                         label_ids.extend(sentence_ids)
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                        full_text.append(sentence)
 
                         # sentence = "{}".format(turn["value"])
                         # full_ids.extend(sentence_ids)
@@ -138,6 +143,7 @@ class Encoder(object):
                 full_ids.extend(sentence_ids)
                 label_ids.extend([-100] * len(sentence_ids))
                 sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                full_text.append(sentence)
                     # sentence = sentence + "<|im_start|>{}\n{}<|im_end|>\n".format(turn["response"])
                 # sentence = sentence + "<|endoftext|>"
                 # sentences = [sentence]
@@ -155,6 +161,7 @@ class Encoder(object):
                 sentence = "<|im_start|>system\n{}<|im_end|>\n".format(data["system"])
                 sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                 full_ids.extend(sentence_ids)
+                full_text.append(sentence)
                 label_ids.extend([-100] * len(sentence_ids))
                 sentence_lens.append(len(sentence_ids))
                 for turn in session:
@@ -162,7 +169,7 @@ class Encoder(object):
                         role, content = turn["role"], turn["content"]
                         content = content.lstrip('\n').rstrip()
                         sentence = "<|im_start|>{}\n{}<|im_end|>\n".format(role, content)
-
+                        full_text.append(sentence)
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
                         label_ids.extend([-100] * len(sentence_ids))
@@ -175,27 +182,70 @@ class Encoder(object):
                         full_ids.extend(sentence_ids)
                         label_ids.extend([-100] * len(sentence_ids))
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                        full_text.append(sentence)
 
                         content = content.lstrip('\n').rstrip()
                         sentence = "{}<|im_end|>\n".format(content)
-                        sentence = sentence.lstrip('\n').rstrip()
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
                         label_ids.extend(sentence_ids)
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                        full_text.append(sentence)
+                    else:
+                        raise NotImplementedError(f"Invalid sample: {turn}")
                 
                 sentence = "<|endoftext|>"
                 sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                 full_ids.extend(sentence_ids)
-                label_ids.extend(sentence_ids)
+                # label_ids.extend(sentence_ids)
+                label_ids.extend([-100] * len(sentence_ids))
                 sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                full_text.append(sentence)
                 
+            if isinstance(session[0], dict) and "query" in session[0] and "response" in session[0]:
+                data["system"] = "You are a helpful assistant." 
+                sentence = "<|im_start|>system\n{}<|im_end|>\n".format(data["system"])
+                sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
+                full_ids.extend(sentence_ids)
+                label_ids.extend([-100] * len(sentence_ids))
+                sentence_lens.append(len(sentence_ids))
+                full_text.append(sentence)
+
+                for turn in session:
+                    query, response = turn["query"].lstrip('\n').rstrip(), turn['response'].lstrip('\n').rstrip()
+                    sentence = "<|im_start|>{}\n{}<|im_end|>\n".format("user", query)
+                    full_ids.extend(sentence_ids)
+                    label_ids.extend([-100] * len(sentence_ids))
+                    sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                    full_text.append(sentence)
+
+                    sentence = "<|im_start|>{}\n".format("assistant")
+                    sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
+                    full_ids.extend(sentence_ids)
+                    label_ids.extend([-100] * len(sentence_ids))
+                    sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                    full_text.append(sentence)
+
+                    sentence = "{}<|im_end|>\n".format(response)
+                    sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
+                    full_ids.extend(sentence_ids)
+                    label_ids.extend(sentence_ids)
+                    sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                    full_text.append(sentence)
+
+                sentence = "<|endoftext|>"
+                sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
+                full_ids.extend(sentence_ids)
+                label_ids.extend([-100] * len(sentence_ids))
+                sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                full_text.append(sentence)
+
         ids[key] = full_ids + label_ids
         sentence_lens[-1] = sentence_lens[-1] + sentence_lens[-1]
         lens[key] = sentence_lens
 
         
-        return ids, lens, len(json_line)
+        return ids, lens, len(json_line), "".join(full_text)
 
 
 class Partition(object):
@@ -282,11 +332,16 @@ class Partition(object):
         proc_start = time.time()
         total_bytes_processed = 0
         print("Time to startup:", startup_end - startup_start)
-        for i, (doc, sentence_lens, bytes_processed) in enumerate(encoded_docs, start=1):
+        print("Sample to check: ")
+        for i, (doc, sentence_lens, bytes_processed, full_text) in enumerate(encoded_docs, start=1):
             total_bytes_processed += bytes_processed
             for key in doc.keys():
                 builders[key].add_document(doc[key], sentence_lens[key])
             self.print_processing_stats(i, proc_start, total_bytes_processed)
+            if i < 3:
+                print("="*20 + "Sample No." + str(i) + "="*20)
+                print(full_text)
+                print("="*50)
 
         fin.close()
         builders[key].finalize(output_idx_files[key])
@@ -295,7 +350,16 @@ class Partition(object):
             pool.close()
             pool.join()
 
-        print(f"total tokens: {sum(builders[key].sequence_lengths):,}.")
+        # Persist local token counts per key for aggregation in the parent process
+        try:
+            level = "sentence" if self.args.split_sentences else "document"
+            for key in builders.keys():
+                local_tokens = int(sum(builders[key].sequence_lengths))
+                stats_path = f"{output_prefix}_{key}_{level}.tokens"
+                with open(stats_path, "w") as sf:
+                    sf.write(str(local_tokens))
+        except Exception:
+            pass
 
 def get_args():
     parser = argparse.ArgumentParser()
@@ -485,6 +549,23 @@ def main():
 
         for p in processes:
             p.join()
+
+    # Aggregate and print global token counts across partitions (parent process only)
+    level = "sentence" if args.split_sentences else "document"
+    try:
+        for key in args.json_keys:
+            total_tokens_global = 0
+            for name in in_ss_out_names:
+                parition_output_prefix = name['output_prefix']
+                stats_path = f"{parition_output_prefix}_{key}_{level}.tokens"
+                if os.path.exists(stats_path):
+                    with open(stats_path, "r") as sf:
+                        val = sf.read().strip()
+                        if val:
+                            total_tokens_global += int(val)
+            print(f"total tokens[{key}]: {total_tokens_global:,}.")
+    except Exception:
+        pass
 
     if args.partitions == 1:
         return

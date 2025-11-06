@@ -32,8 +32,11 @@ def parse_args(extra_args_provider=None, ignore_unknown_args=False):
                                      allow_abbrev=False)
 
     # Standard arguments.
+    print("network args")
     parser = _add_network_size_args(parser)
+    print("reg args")
     parser = _add_regularization_args(parser)
+    print("training args")
     parser = _add_training_args(parser)
     parser = _add_initialization_args(parser)
     parser = _add_learning_rate_args(parser)

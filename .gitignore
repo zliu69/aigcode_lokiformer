@@ -35,6 +35,10 @@ examples/mamba/tensorboard/
 examples/mamba_moe/tensorboard/
 examples/gpt3/tensorboard/
 examples/mixtral/tensorboard/
+wandb/
+data/
+data-cache/
+tensorboard/
 
 # 忽略 ckpt 文件
 examples/mamba/checkpoints/
@@ -44,3 +48,5 @@ examples/mixtral/checkpoints/
 
 # 忽略所有 .doc 文件，但排除 doc/folder/notes.doc
 # !doc/folder/notes.doc
+
+AGENTS.md

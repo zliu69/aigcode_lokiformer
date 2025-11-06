@@ -1157,8 +1157,8 @@ class MambaMoEStackV3(MegatronModule):
                     #     )
 
                     # print("### MambaMoEStackV3 forward rank: {}, layer_idx: {}, hidden_states: {}\n".format(torch.distributed.get_rank(), idx, hidden_states))
-                if isinstance(hidden_states, tuple):
-                    hidden_states = hidden_states[0]
+                    if isinstance(hidden_states, tuple):
+                        hidden_states = hidden_states[0]
 
         # Final layer norm.
         if self.post_process and self.post_layer_norm:

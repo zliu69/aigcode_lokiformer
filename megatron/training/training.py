@@ -116,13 +116,20 @@ from megatron.inference.text_generation.communication import (
  
 import transformers
 
-# stimer = StragglerDetector()
-
-# args = get_args()
-local_tokenizer = transformers.AutoTokenizer.from_pretrained(
-            pretrained_model_name_or_path="/workspace/zimoliu/models/Qwen2.5-1.5B-Instruct-tokenizer", 
+# Avoid heavy/tokenizer I/O at import time. Lazily construct only if a path is provided.
+_logger = logging.getLogger(__name__)
+LOCAL_TOKENIZER_PATH = os.environ.get("LOCAL_TOKENIZER_PATH")
+local_tokenizer = None
+if LOCAL_TOKENIZER_PATH:
+    try:
+        local_tokenizer = transformers.AutoTokenizer.from_pretrained(
+            pretrained_model_name_or_path=LOCAL_TOKENIZER_PATH,
             trust_remote_code=True,
         )
+        _logger.info(f"Initialized local_tokenizer from {LOCAL_TOKENIZER_PATH}")
+    except Exception as e:
+        _logger.warning(f"Failed to initialize local_tokenizer from {LOCAL_TOKENIZER_PATH}: {e}")
+        local_tokenizer = None
 
 
 def destroy_global_state():
@@ -458,21 +465,21 @@ def pretrain(
 
         iteration = args.iteration
 
-    # if args.do_valid:
-    #     prefix = f'iteration {iteration} on validation set'
-    #     evaluate_and_print_results(prefix, forward_step_func,
-    #                                valid_data_iterator, model,
-    #                                iteration, process_non_loss_data_func, config,
-    #                                verbose=True, write_to_tensorboard=not args.skip_train,
-    #                                non_loss_data_func=non_loss_data_func)
+    if args.do_valid:
+        prefix = f'iteration {iteration} on validation set'
+        evaluate_and_print_results(prefix, forward_step_func,
+                                   valid_data_iterator, model,
+                                   iteration, process_non_loss_data_func, config,
+                                   verbose=True, write_to_tensorboard=not args.skip_train,
+                                   non_loss_data_func=non_loss_data_func)
 
-    # if args.do_test:
-    #     prefix = f'iteration {iteration} on test set'
-    #     evaluate_and_print_results(prefix, forward_step_func,
-    #                                test_data_iterator, model,
-    #                                iteration, process_non_loss_data_func, config,
-    #                                verbose=True, write_to_tensorboard=not args.skip_train,
-    #                                non_loss_data_func=non_loss_data_func)
+    if args.do_test:
+        prefix = f'iteration {iteration} on test set'
+        evaluate_and_print_results(prefix, forward_step_func,
+                                   test_data_iterator, model,
+                                   iteration, process_non_loss_data_func, config,
+                                   verbose=True, write_to_tensorboard=not args.skip_train,
+                                   non_loss_data_func=non_loss_data_func)
         
     if args.do_chat:
         print("### doing  chat\n")
