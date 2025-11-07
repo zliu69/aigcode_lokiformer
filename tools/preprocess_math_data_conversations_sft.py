@@ -115,8 +115,8 @@ class Encoder(object):
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
                         label_ids.extend([-100] * len(sentence_ids))
-                        full_text.append(sentence)
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                        full_text.append(sentence)
                     elif turn["from"] == "gpt":
                         role = "assistant"
                         sentence = "<|im_start|>{}\n".format(role)
@@ -156,27 +156,26 @@ class Encoder(object):
         # if len(doc_ids) > 0 and self.args.append_eod:
         #     doc_ids.append(Encoder.tokenizer.eod)
         #     sentence_lens[-1] += 1
-            if isinstance(session[0], dict) and 'role' in session[0] and 'content' in session[0]:
+            elif isinstance(session[0], dict) and 'role' in session[0] and 'content' in session[0]:
                 data["system"] = "You are a helpful assistant." 
                 sentence = "<|im_start|>system\n{}<|im_end|>\n".format(data["system"])
                 sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                 full_ids.extend(sentence_ids)
-                full_text.append(sentence)
                 label_ids.extend([-100] * len(sentence_ids))
                 sentence_lens.append(len(sentence_ids))
+                full_text.append(sentence)
                 for turn in session:
                     if turn["role"] == "user":
-                        role, content = turn["role"], turn["content"]
-                        content = content.lstrip('\n').rstrip()
+                        role, content = turn["role"], turn["content"].lstrip('\n').rstrip()
                         sentence = "<|im_start|>{}\n{}<|im_end|>\n".format(role, content)
-                        full_text.append(sentence)
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
                         label_ids.extend([-100] * len(sentence_ids))
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
+                        full_text.append(sentence)
                     
                     elif turn["role"] == "assistant":
-                        role, content = turn["role"], turn["content"]
+                        role, content = turn["role"], turn["content"].lstrip('\n').rstrip()
                         sentence = "<|im_start|>{}\n".format(role)
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
@@ -184,7 +183,6 @@ class Encoder(object):
                         sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
                         full_text.append(sentence)
 
-                        content = content.lstrip('\n').rstrip()
                         sentence = "{}<|im_end|>\n".format(content)
                         sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                         full_ids.extend(sentence_ids)
@@ -197,12 +195,11 @@ class Encoder(object):
                 sentence = "<|endoftext|>"
                 sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                 full_ids.extend(sentence_ids)
-                # label_ids.extend(sentence_ids)
                 label_ids.extend([-100] * len(sentence_ids))
                 sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)
                 full_text.append(sentence)
                 
-            if isinstance(session[0], dict) and "query" in session[0] and "response" in session[0]:
+            elif isinstance(session[0], dict) and "query" in session[0] and "response" in session[0]:
                 data["system"] = "You are a helpful assistant." 
                 sentence = "<|im_start|>system\n{}<|im_end|>\n".format(data["system"])
                 sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
@@ -214,6 +211,7 @@ class Encoder(object):
                 for turn in session:
                     query, response = turn["query"].lstrip('\n').rstrip(), turn['response'].lstrip('\n').rstrip()
                     sentence = "<|im_start|>{}\n{}<|im_end|>\n".format("user", query)
+                    sentence_ids = Encoder.tokenizer.tokenize(sentence, truncation=False)
                     full_ids.extend(sentence_ids)
                     label_ids.extend([-100] * len(sentence_ids))
                     sentence_lens[-1] = sentence_lens[-1] + len(sentence_ids)

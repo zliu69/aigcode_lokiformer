@@ -84,7 +84,7 @@ def unflatten_dict(d: Dict[STKey, torch.Tensor]) -> Dict:
 
 def state_dict_to_safetensors_file(state_dict: Dict, filename: PathOrStr):
     state_dict = flatten_dict(state_dict)
-    print("state_dict: {}\n".format(state_dict))
+    # print("state_dict: {}\n".format(state_dict))
     if not os.path.exists(filename):
         os.makedirs(filename, exist_ok=True)
     save_lst = [{} for _ in range(30)]
@@ -93,8 +93,8 @@ def state_dict_to_safetensors_file(state_dict: Dict, filename: PathOrStr):
     n_bytes_sum = 0 
     for k, v in state_dict.items():
         # k.keys[0] = k.keys[0].replace('decoder', 'model')
-        print("k: {}, v: {}\n".format(k,v))
-        print(k.keys[0])
+        # print("k: {}, v: {}\n".format(k,v))
+        # print(k.keys[0])
         # print(k)
         # match = re.search(pattern, k)
         match = re.search(pattern, k.keys[0])
@@ -111,7 +111,7 @@ def state_dict_to_safetensors_file(state_dict: Dict, filename: PathOrStr):
         f = os.path.join(filename, file_k)
         # index_map.update({"models.{}".format(k.keys[0]): file_k for k in st_dict.keys()})
         index_map.update({"{}".format(k.keys[0]): file_k for k in st_dict.keys()})
-        print(f)
+        # print(f)
         safetensors.torch.save_file(state_dict_sp, f)
 
     # if (layer_idx+1)%num_layers_per_file==0 or layer_idx == num_layers-1:
@@ -123,7 +123,7 @@ def state_dict_to_safetensors_file(state_dict: Dict, filename: PathOrStr):
     # n_bytes += sum([value.nbytes for key, value in mixtral_state.items()])
     # mixtral_state = {}
 
-    print("index_map : {}".format(index_map))
+    # print("index_map : {}".format(index_map))
     with open(os.path.join(filename, 'model.safetensors.index.json'), 'w') as f:
         f.write(json.dumps({"metadata": {"total_size": n_bytes_sum},
                             "weight_map": index_map}, ensure_ascii=False, indent=4))

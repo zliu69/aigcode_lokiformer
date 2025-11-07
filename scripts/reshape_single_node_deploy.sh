@@ -10,7 +10,7 @@ set -euo pipefail
 #   或直接覆盖 CKPTDIR：CKPTDIR=my_ckpt ./scripts/reshape_single_node_deploy.sh
 # ============================================================================
 
-CKPT_NAME=zm60b_sft_pp8_ep2_math_sft-test-50k-diff
+CKPT_NAME=${CKPT_NAME:-zm60b_sft_pp8_ep2_math_sft-test-50k-diffv2-4k}
 # 并行/旧拓扑（源权重形状）
 export OLD_PP_NUM=${OLD_PP_NUM:-8}
 export OLD_EP_NUM=${OLD_EP_NUM:-2}
