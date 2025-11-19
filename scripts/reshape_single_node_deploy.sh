@@ -10,7 +10,7 @@ set -euo pipefail
 #   或直接覆盖 CKPTDIR：CKPTDIR=my_ckpt ./scripts/reshape_single_node_deploy.sh
 # ============================================================================
 
-CKPT_NAME=${CKPT_NAME:-zm60b_sft_pp8_ep2_math_sft-test-50k-diffv2-4k}
+
 # 并行/旧拓扑（源权重形状）
 export OLD_PP_NUM=${OLD_PP_NUM:-8}
 export OLD_EP_NUM=${OLD_EP_NUM:-2}
@@ -25,14 +25,13 @@ export NUM_NODES=${NUM_NODES:-1}
 export NODE_RANK=${NODE_RANK:-0}
 export MASTER_ADDR=${MASTER_ADDR:-"localhost"}
 export MASTER_PORT=${MASTER_PORT:-6000}
-
-# 其它
 export TAG=${TAG:-"test"}
+# 其它
 export N_Nodes=${N_Nodes:-1}  # 单机=1 时执行后续 HF 转换
 
+CKPT_NAME=${CKPT_NAME:-"zm60b_sft_pp${OLD_PP_NUM}_ep${OLD_EP_NUM}_math_sft-${TAG}"}
 # 路径与命名
 CKPT_BASE_DIR=${CKPT_BASE_DIR:-"/sharedata/liyuchen/ckpts"}
-CKPT_NAME=${CKPT_NAME:-zm60b_sft_pp${OLD_PP_NUM}_ep${OLD_EP_NUM}_math_sft-test-"${TAG}"} # /sharedata/liyuchen/ckpts/zm60b_sft_pp8_ep2_math_sft-test-50k
 CKPTDIR=${CKPTDIR:-"${CKPT_NAME}"}
 HF_TEMPLATE_DIR=${HF_TEMPLATE_DIR:-"/sharedata/zimoliu/ckpts/jamba_60b_aws_oh_pp8_ep4_efa_512k_sft_v1_16node_ckpt75000/hf"} 
 
@@ -49,11 +48,11 @@ export CHECKPOINT_SAVE_DIR=${CHECKPOINT_SAVE_DIR:-"${CKPT_BASE_DIR}/${CKPTDIR}/s
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 若目标输出目录已存在且非空，则跳过第一步 reshape
-if [ -d "${CHECKPOINT_SAVE_DIR}" ] && [ -n "$(ls -A "${CHECKPOINT_SAVE_DIR}" 2>/dev/null)" ]; then
-  echo "Output dir exists and non-empty, skip reshape: ${CHECKPOINT_SAVE_DIR}"
-else
-  "${SCRIPT_DIR}/reshape_checkpoint.sh"
-fi
+# if [ -d "${CHECKPOINT_SAVE_DIR}" ] && [ -n "$(ls -A "${CHECKPOINT_SAVE_DIR}" 2>/dev/null)" ]; then
+#   echo "Output dir exists and non-empty, skip reshape: ${CHECKPOINT_SAVE_DIR}"
+# else
+#   "${SCRIPT_DIR}/reshape_checkpoint.sh"
+# fi
 
 # 第二步：单机时，合并并转换为 HF 结构
 if [ "${N_Nodes}" -eq 1 ]; then

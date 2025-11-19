@@ -196,14 +196,14 @@ class BlendedMegatronDatasetBuilder(object):
         # All splits come from the same distribution
         ##
         elif self.config.blend:
-            prefixes, weights = self.config.blend
+            prefixes, weights = self.config.blend # path, None
             if weights is not None:
                 weights = normalize(weights)
 
             split = self.config.split_matrix
             # print("### _build_blended_dataset_splits spit: {}\n".format(split))
             # Blend consists of a single prefix
-            if len(prefixes) == 1 and weights is None:
+            if len(prefixes) == 1 and weights is None: # enter here
                 return self._build_megatron_dataset_splits(prefixes[0], split, self.sizes)
 
             # Build the mid-level datasets
@@ -455,8 +455,9 @@ class BlendedMegatronDatasetBuilder(object):
         low_level_dataset = self.cls.build_low_level_dataset(dataset_path, self.config)
         # print("### _build_megatron_dataset_splits low_level_dataset: {}\n".format(low_level_dataset))
         # Build the split indices for the low level dataset
+        
         num_elements = self.cls.numel_low_level_dataset(low_level_dataset)
-        # print("### _build_megatron_dataset_splits num_elements: {}\n".format(num_elements))
+        print("### _build_megatron_dataset_splits num_elements: {}\n".format(num_elements))
         split_indices = []
         for i, _ in enumerate(Split):
             if split[i] is not None:

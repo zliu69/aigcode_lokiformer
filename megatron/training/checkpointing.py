@@ -1236,7 +1236,7 @@ def _load_base_checkpoint_list_with_diff_p(
     #     )
     # Handle global legacy checkpoint
     checkpoint_names = get_checkpoint_names_with_diff_p(load_dir, iteration, release, return_base_dir=False, old_pp_num=args.old_pp_num, old_ep_num=args.old_ep_num)
-    print("### rank: {}, pp_rank: {}, ep_rank: {}, checkpoints: {}".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), checkpoint_names))
+    # print("### rank: {}, pp_rank: {}, ep_rank: {}, checkpoints: {}".format(torch.distributed.get_rank(), mpu.get_pipeline_model_parallel_rank(), mpu.get_expert_model_parallel_rank(), checkpoint_names))
     # if rank0:
     #     checkpoint_name = find_checkpoint_rank_0(load_dir, iteration, release)
     # else:
@@ -1910,10 +1910,10 @@ def _convert_to_new_state_dict_local2te(state_dict, new_model):
     new_state_dict = state_dict.copy()
     # layer_num_pattern = re.compile(r'layers\.(\d+)')
     exp_weight_pattern = re.compile(r'.weight(\d+)$')
-    print("### rank: {}, pp_rank: {}, ep_rank: {}, new model state dict: {}, ckpt model state dict: {}\n".format(torch.distributed.get_rank(), pp_rank, ep_rank, new_model_state_dict, new_state_dict))
+    # print("### rank: {}, pp_rank: {}, ep_rank: {}, new model state dict: {}, ckpt model state dict: {}\n".format(torch.distributed.get_rank(), pp_rank, ep_rank, new_model_state_dict, new_state_dict))
     for key in new_model.state_dict():
         if "_extra_state" in key:
-            print("### extra_state param rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
+            # print("### extra_state param rank: {}, key: {}, in new_model_state_dict\n".format(torch.distributed.get_rank(), key))
             # new_model_state_dict[key] = None
             continue
         if "decoder.layers" in key:
@@ -1931,17 +1931,17 @@ def _convert_to_new_state_dict_local2te(state_dict, new_model):
                 if "linear_fc1" in key and "_extra_state" not in key: 
 
                     base_name_prefix = key[:(match.start()-len("linear_fc1"))]
-                    print("### base_name_prefix: {}\n".format(base_name_prefix))
+                    # print("### base_name_prefix: {}\n".format(base_name_prefix))
                     combined_weight_key = f"{base_name_prefix}weight1"
                     if combined_weight_key in new_state_dict:
                         combined_weight = new_state_dict[combined_weight_key].view(4, 4096, -1)
-                        print("### rank: {}, linear_fc1 combined_weight key: {}, pp_rank: {}, ep_rank: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), combined_weight_key, pp_rank, ep_rank, combined_weight, combined_weight.shape))
+                        # print("### rank: {}, linear_fc1 combined_weight key: {}, pp_rank: {}, ep_rank: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), combined_weight_key, pp_rank, ep_rank, combined_weight, combined_weight.shape))
                         # num_experts = combined_weight.shape[0] // te_model.mlp.experts.linear_fc1.weight.shape[0]
                         # weight_list = torch.chunk(torch.transpose(combined_weight, 1, 0), 4, dim=0)
                         weight_list = torch.chunk(combined_weight, 4, dim=0)
                         # weight_name = f"{base_name_prefix}linear_fc1.weight{original_weight_num}"
                         new_model_state_dict[key] = torch.transpose(weight_list[original_weight_num].squeeze(), 1, 0)
-                        print("### rank: {}, pp_rank: {}, ep_rank: {}, key: {}, linear_fc1 original_weight_num: {}, weight_list: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), pp_rank, ep_rank, key, original_weight_num, weight_list, new_model_state_dict[key], new_model_state_dict[key].shape))
+                        # print("### rank: {}, pp_rank: {}, ep_rank: {}, key: {}, linear_fc1 original_weight_num: {}, weight_list: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), pp_rank, ep_rank, key, original_weight_num, weight_list, new_model_state_dict[key], new_model_state_dict[key].shape))
                         
                     # for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
                     #     weight_name = f"{base_name_prefix}linear_fc1.weight{exp_num}"
@@ -1960,13 +1960,13 @@ def _convert_to_new_state_dict_local2te(state_dict, new_model):
                     combined_weight_key = f"{base_name_prefix}weight2"
                     if combined_weight_key in new_state_dict:
                         combined_weight = new_state_dict[combined_weight_key].view(4, -1, 4096)
-                        print("### rank: {}, linear_fc2 combined_weight key: {}, pp_rank: {}, ep_rank: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), combined_weight_key, pp_rank, ep_rank, combined_weight, combined_weight.shape))
+                        # print("### rank: {}, linear_fc2 combined_weight key: {}, pp_rank: {}, ep_rank: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), combined_weight_key, pp_rank, ep_rank, combined_weight, combined_weight.shape))
                         # num_experts = combined_weight.shape[0] // te_model.mlp.experts.linear_fc1.weight.shape[0]
                         # weight_list = torch.chunk(torch.transpose(combined_weight, 1, 0), 4, dim=1)
                         weight_list = torch.chunk(combined_weight, 4, dim=0)
                         # weight_name = f"{base_name_prefix}linear_fc1.weight{original_weight_num}"
                         new_model_state_dict[key] = torch.transpose(weight_list[original_weight_num].squeeze(), 1, 0)
-                        print("### rank: {}, pp_rank: {}, ep_rank: {}, key: {},linear_fc2 original_weight_num: {}, weight_list: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), pp_rank, ep_rank, key, original_weight_num, weight_list, new_model_state_dict[key], new_model_state_dict[key].shape))
+                        # print("### rank: {}, pp_rank: {}, ep_rank: {}, key: {},linear_fc2 original_weight_num: {}, weight_list: {}, param: {}, param_shape: {}\n".format(torch.distributed.get_rank(), pp_rank, ep_rank, key, original_weight_num, weight_list, new_model_state_dict[key], new_model_state_dict[key].shape))
                     # for exp_num in range((ep_rank % ep_multiple_num) * 4, (ep_rank % ep_multiple_num + 1) * 4):
                     #     weight_name = f"{base_name_prefix}linear_fc1.weight{exp_num}"
                     #     if weight_name in new_state_dict:

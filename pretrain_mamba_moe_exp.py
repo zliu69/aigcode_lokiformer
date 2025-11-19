@@ -137,8 +137,8 @@ def model_provider(pre_process=True, post_process=True) -> MambaMoEModel:
             rotary_base=args.rotary_base
         )
     total_params = 0
-    print_rank_0(f" == model arch: {model}")
-    print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
+    # print_rank_0(f" == model arch: {model}")
+    # print_rank_0(f" == model.decoder.num_layers_per_pipeline_rank: {model.decoder.num_layers_per_pipeline_rank}")
     for l in range(model.decoder.num_layers_per_pipeline_rank):
         layer_params = count_parameters_in_layer(model, f'decoder.layers.{l}.')
         total_params += layer_params

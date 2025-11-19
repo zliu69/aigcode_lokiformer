@@ -190,7 +190,7 @@ def get_mlp_module_spec(
     fp8: Optional[str] = None,
 ) -> ModuleSpec:
     """Helper function to get module spec for MLP"""
-    print("### get_mlp_module_spec num_experts: {}\n".format(num_experts))
+    # print("### get_mlp_module_spec num_experts: {}\n".format(num_experts))
     if num_experts is not None:
         # if use_te and moe_grouped_gemm:
         #     linear_fc1 = TEColumnParallelGroupedLinear

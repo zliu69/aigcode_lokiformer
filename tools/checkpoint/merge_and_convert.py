@@ -23,7 +23,8 @@ def remap_and_merge_state_dicts(
     checkpoint_dir = os.path.join(root_checkpoint_dir, iter_dir_name)
     layer_num_pattern = re.compile(r"layers\.(\d+)")
 
-    merged_state_dict: Dict[str, Any] = {}
+    
+    merged_stage_dict_list = []
 
     for pp_rank in range(pp_size):
         ckpt_path = os.path.join(
@@ -48,11 +49,17 @@ def remap_and_merge_state_dicts(
                 layer_num = int(match.group(1))
                 new_layer_num = layer_num + pp_rank * layers_per_stage
                 new_key = layer_num_pattern.sub(f"layers.{new_layer_num}", key)
-                if new_key != key:
-                    state_dict[new_key] = state_dict.pop(key)
+                # if new_key != key:
+                    # state_dict[new_key] = state_dict.pop(key)
+                
+                state_dict[new_key] = state_dict.pop(key)
 
         # Merge into the global state dict (later ranks can overwrite if keys collide intentionally)
-        merged_state_dict.update(state_dict)
+        merged_stage_dict_list.append(state_dict)
+    
+    merged_state_dict: Dict[str, Any] = {}
+    for sd in merged_stage_dict_list:
+        merged_state_dict.update(sd)
 
     return merged_state_dict
 

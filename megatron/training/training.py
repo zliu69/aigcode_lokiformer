@@ -646,8 +646,8 @@ def get_model(model_provider_func, model_type=ModelType.encoder_or_decoder, wrap
         kwargs['bucket_size'] = args.ddp_bucket_size
         kwargs['average_in_collective'] = args.ddp_average_in_collective
         ddp_config = DistributedDataParallelConfig(**kwargs)
-        print("### get_model ddp_config: {}\n".format(ddp_config))
-        print("### get_model model before DP: {}\n".format(model))
+        # print("### get_model ddp_config: {}\n".format(ddp_config))
+        # print("### get_model model before DP: {}\n".format(model))
         overlap_param_gather_with_optimizer_step = getattr(args, 'overlap_param_gather_with_optimizer_step', False)
         model = [DP(config=config,
                      ddp_config=ddp_config,
@@ -863,7 +863,7 @@ def setup_model_and_optimizer(model_provider_func,
         #     load_kwargs = {'model': old_jamba_model_for_upcycling, 'optimizer': None, 'opt_param_scheduler': None},
         #     version=0 if (args.old_pp_num is not None or args.old_ep_num is not None) else 1
         # )
-        print("### using jamba_parallel_scaling")
+        # print("### using jamba_parallel_scaling")
         args.iteration, args.num_floating_point_operations_so_far = load_checkpoint(model, optimizer=None, opt_param_scheduler=None,)
         args.iteration = 0
         save_checkpoint(args.iteration, model, None, None, 0)

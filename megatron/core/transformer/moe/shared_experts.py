@@ -41,7 +41,7 @@ class SharedExpertMLP(MLP):
 
         # self.use_shared_expert_gate = gate
         self.use_shared_expert_gate = True
-        print("### SharedExpertMLP use_shared_expert_gate: {}\n".format(self.use_shared_expert_gate))
+        # print("### SharedExpertMLP use_shared_expert_gate: {}\n".format(self.use_shared_expert_gate))
         if self.use_shared_expert_gate:
             # TODO: Add support for GPU initialization, which requires updating the golden values.
             self.gate_weight = torch.nn.Parameter(torch.empty((1, self.config.hidden_size)))

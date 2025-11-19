@@ -55,9 +55,8 @@ NUM_ATTENTION_HEADS=32
 GLOBAL_BATCH_SIZE=128
 
 
-DATA_PATH="
-/sharedata/liyuchen/data/MegatronDataset/tulu3-sft/tulu-sft-math-50k-diff_messages_document
-"
+DATA_PATH=${DATA_PATH:-"/sharedata/liyuchen/data/MegatronDataset/tulu3-sft/tulu-sft-math-50k-diff_messages_document"}
+echo "DATA PATH: ${DATA_PATH}"
 
 TOKENIZER_PATH="/workspace/zimoliu/models/Qwen2.5-1.5B-Instruct-tokenizer"
 
@@ -72,11 +71,12 @@ export NCCL_TIMEOUT=600
 
 # export DS_BUILD_FUSED_ADAM=1
 # export NCCL_PROTO=simple
-export NCCL_DEBUG=INFO
+# export NCCL_DEBUG=WARN
 # export HCCL_OVER_OFI=1
 # 使用efa
 export FI_PROVIDER=efa
 export FI_EFA_USE_DEVICE_RDMA=1
+export FI_LOG_LEVEL=warn
 
 
 # 从环境变量中读取值
@@ -102,10 +102,39 @@ export NODE_RANK=$NODE_RANK
 export NNODES=$NUM_NODES
 export WORLD_SIZE=$WORLD_SIZE
 
-SEQ_LEN=8192
+# Wait for master port to be reachable (for workers starting earlier than master)
+# Configurable via MASTER_WAIT_RETRIES and MASTER_WAIT_INTERVAL seconds
+MASTER_WAIT_RETRIES=${MASTER_WAIT_RETRIES:-180}
+MASTER_WAIT_INTERVAL=${MASTER_WAIT_INTERVAL:-2}
+
+wait_for_master() {
+    local host="$1"
+    local port="$2"
+    local retries="$3"
+    local interval="$4"
+    echo "[wait] Waiting for master ${host}:${port} (retries=${retries}, interval=${interval}s)"
+    local i=1
+    while [ $i -le $retries ]; do
+        # bash builtin /dev/tcp requires bash; returns 0 when connect succeeds
+        if (echo > "/dev/tcp/${host}/${port}") >/dev/null 2>&1; then
+            echo "[wait] Master ${host}:${port} is reachable."
+            return 0
+        fi
+        echo "[wait] Attempt ${i}/${retries}... still waiting for ${host}:${port}"
+        sleep "$interval"
+        i=$((i+1))
+    done
+    echo "[wait] Timeout waiting for master ${host}:${port}. Exiting."
+    exit 1
+}
+
 
 PROJECT_DIR="aws_mamba_moe"
-EXP_NAME="zm60b_sft_pp${PIPELINE_MODEL_PARALLEL_SIZE}_ep${EXPERT_MODEL_PARALLEL_SIZE}_math_sft-test-50k-diff-8k"
+
+echo "${TAG}"
+export EXP_NAME="zm60b_sft_pp${PIPELINE_MODEL_PARALLEL_SIZE}_ep${EXPERT_MODEL_PARALLEL_SIZE}_math_sft-${TAG}"
+echo "EXP_NAME=${EXP_NAME}"
+
 LOG_DIR="./logs/${EXP_NAME}_${NODE_RANK}"
 mkdir -p ${LOG_DIR}
 
@@ -127,12 +156,12 @@ mkdir -p ${WANDB_DIR}
 # export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 
-SEQ_LEN=8192
+SEQ_LEN=4096
 # SEQ_LEN=65536
 # SEQ_LEN=131072
 # TRAIN_SAMPLES=9600000  # 20b tokens
-TRAIN_SAMPLES=50000
-LR_WARMUP_SAMPLES=1000
+TRAIN_SAMPLES=${TRAIN_SAMPLES:-653694}
+LR_WARMUP_SAMPLES=51200
 LR_DECAY_SAMPLES=$((TRAIN_SAMPLES-LR_WARMUP_SAMPLES))  # TRAIN_SAMPLES - LR_WARMUP_SAMPLES
 
 
@@ -169,7 +198,6 @@ GPT_MODEL_ARGS=(
 
     --ckpt-format torch
     --use-distributed-optimizer
-
 
     --use-precision-aware-optimizer
     --exp-avg-dtype fp16
@@ -239,12 +267,13 @@ DISTRIBUTED_ARGS=(
 
 TRAINING_ARGS=(
     --calculate-per-token-loss
-    --micro-batch-size 2
+    --micro-batch-size 4
     --global-batch-size $GLOBAL_BATCH_SIZE 
     
     --train-samples $TRAIN_SAMPLES
     --lr-warmup-samples $LR_WARMUP_SAMPLES
     --lr-decay-samples $LR_DECAY_SAMPLES
+    # --lr-warmup-iters 100
     --weight-decay 0.1 
     # --optimizer muon
     --adam-beta1 0.9 
@@ -256,16 +285,14 @@ TRAINING_ARGS=(
     # --fp8-format hybrid
     # --lr 1.72e-4
     # --lr-decay-style linear 
-    # --min-lr 0.72e-4
+    # --min-lr 5e-6
     --lr 5e-6
     --lr-decay-style constant
     # --min-lr 1e-5
     --distributed-backend nccl
-
     --recompute-granularity full
     --recompute-method uniform
     --recompute-num-layers 1
-
 
     --no-load-optim
     --no-load-rng
@@ -275,7 +302,6 @@ MODEL_PARALLEL_ARGS=(
     
     --tensor-model-parallel-size $TENSOR_MODEL_PARALLEL_SIZE
     --expert-model-parallel-size $EXPERT_MODEL_PARALLEL_SIZE
-    # --sequence-parallel
     --pipeline-model-parallel-size $PIPELINE_MODEL_PARALLEL_SIZE
     --context-parallel-size $CONTEXT_PARALLEL_SIZE
 
@@ -286,7 +312,7 @@ DATA_ARGS=(
     --data-path $DATA_PATH 
     --data-cache-path $DATACACHE_DIR
     # --vocab-file $VOCAB_FILE 
-    # --merge-file $MERGE_FILE 
+    # --merge-file $MERGE_FILE reset_position_ids
     --split 99,1,0
     # --split 0,1,0
     --dataloader-type cyclic
@@ -297,10 +323,10 @@ DATA_ARGS=(
 EVAL_AND_LOGGING_ARGS=(
     --log-interval 10
     --save-interval 500
-    --eval-interval 100
+    --eval-interval 500
     --save $CHECKPOINT_SAVE_DIR 
     --load $CHECKPOINT_LOAD_DIR 
-    --eval-iters 32
+    --eval-iters 16
     # --eval-and-save-only
     ### tensorboard & wandb
     --tensorboard-dir $TENSORBOARD_DIR 
@@ -314,6 +340,10 @@ EVAL_AND_LOGGING_ARGS=(
 )
 
 LOG_FILE="${LOG_DIR}/train_$(date +%Y%m%d_%H%M%S).log"  
+# For non-master ranks, block until master port is open to avoid early exit
+if [[ "${NODE_RANK}" != "0" ]]; then
+    wait_for_master "${MASTER_ADDR}" "${MASTER_PORT}" "${MASTER_WAIT_RETRIES}" "${MASTER_WAIT_INTERVAL}"
+fi
 
 torchrun ${DISTRIBUTED_ARGS[@]} pretrain_mamba_moe_exp.py \
     ${GPT_MODEL_ARGS[@]} \

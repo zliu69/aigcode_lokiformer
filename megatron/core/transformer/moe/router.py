@@ -324,7 +324,7 @@ class TopKRouter(Router):
         logits = logits.view(-1, self.config.num_moe_experts)
 
         # Apply Z-Loss
-        # logits = self.apply_z_loss(logits)
+        logits = self.apply_z_loss(logits)
 
         if self.config.moe_token_dispatcher_type == "alltoall_seq":
             # Gather the logits from the TP region
@@ -370,11 +370,11 @@ class TopKRouter(Router):
         """
 
         # Apply input jitter
-        # input = self.apply_input_jitter(input)
+        input = self.apply_input_jitter(input)
         # print("### TopKRouter forward input: {}, shape: {}\n".format(input, input.shape))
         # print("### TopKRouter forward input 44 - 48: {}, shape 44 - 48: {}\n".format(input[44:48], input.shape))
-        # logits = self.gating(input)
-        logits = torch.nn.functional.linear(input.to(torch.float32), self.weight.to(torch.float32), None)
+        logits = self.gating(input)
+        # logits = torch.nn.functional.linear(input.to(torch.float32), self.weight.to(torch.float32), None)
 
         # print("### TopKRouter forward logits: {}, shape: {}\n".format(logits, logits.shape))
         # print("### TopKRouter forward logits 44 - 48: {}, shape 44 - 48: {}\n".format(logits[44:48], logits.shape))

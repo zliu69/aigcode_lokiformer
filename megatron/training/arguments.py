@@ -32,11 +32,11 @@ def parse_args(extra_args_provider=None, ignore_unknown_args=False):
                                      allow_abbrev=False)
 
     # Standard arguments.
-    print("network args")
+    # print("network args")
     parser = _add_network_size_args(parser)
-    print("reg args")
+    # print("reg args")
     parser = _add_regularization_args(parser)
-    print("training args")
+    # print("training args")
     parser = _add_training_args(parser)
     parser = _add_initialization_args(parser)
     parser = _add_learning_rate_args(parser)
@@ -222,13 +222,13 @@ def validate_args(args, defaults={}):
     encoder_model_size = args.encoder_tensor_model_parallel_size * args.encoder_pipeline_model_parallel_size * args.context_parallel_size
     decoder_model_size = args.tensor_model_parallel_size * args.pipeline_model_parallel_size * args.context_parallel_size
     total_model_size = encoder_model_size + decoder_model_size
-    print("################### parallel training setting ##############")
-    print("args.encoder_tensor_model_parallel_size", args.encoder_tensor_model_parallel_size)
-    print("args.encoder_pipeline_model_parallel_size", args.encoder_pipeline_model_parallel_size)
-    print("args.context_parallel_size", args.context_parallel_size)
-    print("args.tensor_model_parallel_size", args.tensor_model_parallel_size)
-    print("args.pipeline_model_parallel_size", args.pipeline_model_parallel_size)
-    print("total_model_size", total_model_size)
+    # print("################### parallel training setting ##############")
+    # print("args.encoder_tensor_model_parallel_size", args.encoder_tensor_model_parallel_size)
+    # print("args.encoder_pipeline_model_parallel_size", args.encoder_pipeline_model_parallel_size)
+    # print("args.context_parallel_size", args.context_parallel_size)
+    # print("args.tensor_model_parallel_size", args.tensor_model_parallel_size)
+    # print("args.pipeline_model_parallel_size", args.pipeline_model_parallel_size)
+    # print("total_model_size", total_model_size)
 
     # Total model size.
     assert args.world_size % total_model_size == 0, (
@@ -546,7 +546,7 @@ def validate_args(args, defaults={}):
         assert args.lr_decay_iters is None, \
             'expected sample-based learning rate decay'
         assert args.lr_warmup_iters == 0, \
-            'expected sample-based learnig rate warmup'
+            'expected sample-based learning rate warmup'
         if args.lr_warmup_fraction is not None:
             assert args.lr_warmup_samples == 0, \
                 'can only specify one of lr-warmup-fraction ' \

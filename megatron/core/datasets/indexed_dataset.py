@@ -561,7 +561,7 @@ class IndexedDataset(torch.utils.data.Dataset):
         idx_path = get_idx_path(path_prefix)
         bin_path = get_bin_path(path_prefix)
         # print("### IndexedDataset idx_path: {}\n bin_path: {}\n".format(idx_path, bin_path))
-        if s3_config is None:
+        if s3_config is None: # None by default
             assert os.path.exists(idx_path) and os.path.exists(
                 bin_path
             ), f"One or both of the .idx and .bin files cannot be found at the path prefix {path_prefix}"
@@ -571,7 +571,8 @@ class IndexedDataset(torch.utils.data.Dataset):
         self.s3_config = s3_config
         if mmap:
             assert not s3_config
-            self.bin_reader = _MMapBinReader(bin_path)
+            self.bin_reader = _MMapBinReader(bin_path) # enter here
+
         elif s3_config:
             assert not mmap
             self.bin_reader = _S3BinReader(bin_path, s3_config.bin_chunk_nbytes)

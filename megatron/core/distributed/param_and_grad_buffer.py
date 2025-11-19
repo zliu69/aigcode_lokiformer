@@ -695,10 +695,10 @@ class _ParamAndGradBuffer:
             numel = 0
             for param in bucket.params:
                 numel += param.data.nelement()
-            log_strs.append(f'Params for bucket {index+1} ({numel} elements):')
-            for param in bucket.params:
-                log_strs.append(f'\t{param_to_name[param]}')
-        log_on_each_pipeline_stage(logger, logging.INFO, '\n'.join(log_strs))
+            # log_strs.append(f'Params for bucket {index+1} ({numel} elements):')
+            # for param in bucket.params:
+            #     log_strs.append(f'\t{param_to_name[param]}')
+        # log_on_each_pipeline_stage(logger, logging.INFO, '\n'.join(log_strs))
 
     def scale_gradients(self, scaling_factor: float) -> None:
         """Scale the gradient data by `scaling_factor`."""

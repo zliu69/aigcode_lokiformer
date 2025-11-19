@@ -47,10 +47,10 @@ for pp_rank in range(8):  # pipeline parallel size = 8
                 # 更新 state_dict 中的键
                 state_dict[new_k] = state_dict.pop(k)
         else:
-            print("### pp rank: {}, discard _extra_state: {}".format(pp_rank, k))
+            # print("### pp rank: {}, discard _extra_state: {}".format(pp_rank, k))
             state_dict.pop(k)
             continue
-    print("### pp rank: {}, state_dict: {}\n".format(pp_rank, state_dict))
+    # print("### pp rank: {}, state_dict: {}\n".format(pp_rank, state_dict))
     # 将修改后的 state_dict 添加到列表中
     state_dict_list.append(state_dict)
 

@@ -53,27 +53,7 @@ class Encoder(object):
     def initializer(self):
         # Use Encoder class as a container for global data
         Encoder.tokenizer = build_tokenizer(self.args)
-        if self.args.split_sentences:
-            if not nltk_available:
-                print("NLTK is not available to split sentences.")
-                exit()
-            if os.environ.get("NLTK_DATA"):
-                library = os.path.join(os.environ.get("NLTK_DATA"), "tokenizers", "punkt", f"{self.args.lang}.pickle")
-                url = f"file:{library}"
-            else:
-                library = os.path.join("tokenizers", "punkt", f"{self.args.lang}.pickle")
-                url = f"nltk:{library}"
-            splitter = nltk.load(url)
-            if self.args.keep_newlines:
-                # this prevents punkt from eating newlines after sentences
-                Encoder.splitter = nltk.tokenize.punkt.PunktSentenceTokenizer(
-                    train_text = splitter._params,
-                    lang_vars = CustomLanguageVars())
-            else:
-                Encoder.splitter = splitter
-
-        else:
-            Encoder.splitter = IdentitySplitter()
+        Encoder.splitter = IdentitySplitter()
 
     def split(self, json_line):
         data = json.loads(json_line)
@@ -260,35 +240,6 @@ class Partition(object):
                   f"({count/elapsed} docs/s, {mbs} MB/s).",
                   file=sys.stderr)
 
-    def split_sentences(self, file_name):
-        input_file_name, output_file_name = file_name
-        print("Opening", input_file_name)
-        fin = open(input_file_name, 'r', encoding='utf-8')
-        fout = open(output_file_name, 'w')
-
-        encoder = Encoder(self.args)
-        
-        # Debug mode: disable multiprocessing for single-step debugging
-        if getattr(self.args, 'debug', False):
-            encoder.initializer()
-            split_docs = map(encoder.split, fin)
-        else:
-            pool = multiprocessing.Pool(self.workers, initializer=encoder.initializer)
-            split_docs = pool.imap(encoder.split, fin, 32)
-
-        proc_start = time.time()
-        total_bytes_processed = 0
-        for i, (doc, bytes_processed) in enumerate(split_docs, start=1):
-            total_bytes_processed += bytes_processed
-            fout.write(doc + "\n")
-            self.print_processing_stats(i, proc_start, total_bytes_processed)
-
-        fin.close()
-        fout.close()
-        
-        if not getattr(self.args, 'debug', False):
-            pool.close()
-            pool.join()
 
 
     def process_json_file(self, file_name):
@@ -309,8 +260,7 @@ class Partition(object):
             encoded_docs = pool.imap(encoder.encode, fin, 32)
 
         level = "document"
-        if self.args.split_sentences:
-            level = "sentence"
+        
         # ipdb.set_trace()
         output_bin_files = {}
         output_idx_files = {}
@@ -350,7 +300,7 @@ class Partition(object):
 
         # Persist local token counts per key for aggregation in the parent process
         try:
-            level = "sentence" if self.args.split_sentences else "document"
+            level = "document"
             for key in builders.keys():
                 local_tokens = int(sum(builders[key].sequence_lengths))
                 stats_path = f"{output_prefix}_{key}_{level}.tokens"
@@ -367,8 +317,6 @@ def get_args():
                        help='Path to input JSON')
     group.add_argument('--json-keys', nargs='+', default=['conversations'],
                        help='space separate listed of keys to extract from json')
-    group.add_argument('--split-sentences', action='store_true',
-                       help='Split documents into sentences.')
     group.add_argument('--keep-newlines', action='store_true',
                        help='Keep newlines between sentences when splitting.')
     group.add_argument('--seq-len', type=int, default=8192, help='Sequence length')
@@ -398,8 +346,6 @@ def get_args():
     args = parser.parse_args()
     args.keep_empty = False
 
-    if args.tokenizer_type.lower().startswith('bert') and not args.split_sentences:
-        print("Are you sure you don't want to split sentences?")
 
     # some default/dummy values for the tokenizer
     args.rank = 1
@@ -432,13 +378,6 @@ def check_files_exist(in_ss_out_names, key, num_partitions):
 
 def main():
     args = get_args()
-
-    if args.split_sentences:
-        if nltk_available:
-            nltk.download("punkt", quiet=True, download_dir=os.environ.get("NLTK_DATA"))
-        else:
-            raise Exception(
-                "nltk library required for sentence splitting is not available.")
 
     in_ss_out_names = []
     if args.partitions == 1:
@@ -506,32 +445,9 @@ def main():
     assert args.workers % args.partitions == 0
     partition = Partition(args, args.workers//args.partitions)
 
-    # check to see if paritions with split sentences already created
-    split_sentences_present = check_files_exist(in_ss_out_names, 'sentence_split', args.partitions)
-
-    # split sentences in partition files
-    if args.split_sentences and not split_sentences_present:
-        # Debug mode: call directly instead of creating processes
-        if getattr(args, 'debug', False):
-            for name in in_ss_out_names:
-                partition.split_sentences((name['partition'], name['sentence_split']))
-        else:
-            processes = []
-            for name in in_ss_out_names:
-                p = multiprocessing.Process(target=partition.split_sentences,
-                                            args=((name['partition'], name['sentence_split']),))
-                p.start()
-                processes.append(p)
-
-            for p in processes:
-                p.join()
-
-        if args.partitions == 1:
-            return
-
 
     # encode partition files in parallel
-    input_key = 'sentence_split' if args.split_sentences else 'partition'
+    input_key = 'partition'
     
     # Debug mode: call directly instead of creating processes
     if getattr(args, 'debug', False):
@@ -549,7 +465,7 @@ def main():
             p.join()
 
     # Aggregate and print global token counts across partitions (parent process only)
-    level = "sentence" if args.split_sentences else "document"
+    level = "document"
     try:
         for key in args.json_keys:
             total_tokens_global = 0
@@ -570,8 +486,6 @@ def main():
 
     # merge bin/idx partitions
     level = "document"
-    if args.split_sentences:
-        level = "sentence"
 
     output_bin_files = {}
     output_idx_files = {}

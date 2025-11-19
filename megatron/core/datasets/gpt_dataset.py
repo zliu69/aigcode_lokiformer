@@ -107,14 +107,14 @@ class GPTDataset(MegatronDataset):
                 self.config.reset_attention_mask,
                 self.config.eod_mask_loss,
             ]
-        )
+        ) # true
         self.masks_and_position_ids_are_cached = False
         self.cached_attention_mask = None
         self.cached_loss_mask = None
         self.cached_position_ids = None
 
         try:
-            self._pad_token_id = self.config.tokenizer.pad
+            self._pad_token_id = self.config.tokenizer.pad  # <|endoftext|>
         except Exception:
             self._pad_token_id = _PAD_TOKEN_ID
 
@@ -439,7 +439,7 @@ class GPTDataset(MegatronDataset):
             Tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]: The document index, the sample
             index, and the shuffle index
         """
-        path_to_cache = self.config.path_to_cache
+        path_to_cache = self.config.path_to_cache # local
         # print("### _build_document_sample_shuffle_indices path_to_cache: {}\n".format(path_to_cache))
         if path_to_cache is None and not self.config.mock:
             path_to_cache = os.path.join(
@@ -467,7 +467,7 @@ class GPTDataset(MegatronDataset):
         else:
             cache_hit = False
 
-        # print("### path_to_cache: {}\n".format(path_to_cache))
+        print("### path_to_cache: {}\n".format(path_to_cache))
         if not path_to_cache or (
             not cache_hit
             and (not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0)
@@ -481,16 +481,14 @@ class GPTDataset(MegatronDataset):
             self.built_anew_on_cache_miss = True
             t_beg = time.time()
 
-            sequence_length = self.config.sequence_length
-            num_tokens_per_epoch = self._get_num_tokens_per_epoch()
+            sequence_length = self.config.sequence_length # 4k/8k
+            num_tokens_per_epoch = self._get_num_tokens_per_epoch() # 实际长度之和
             
-            # print("### _build_document_sample_shuffle_indices num_tokens_per_epoch: {}\n".format(num_tokens_per_epoch))
-            # print("### _build_document_sample_shuffle_indices self.dataset.sequence_lengths: {}\n".format(self.dataset.sequence_lengths))
-
-            # print("### _build_document_sample_shuffle_indices num_tokens_per_epoch: {}\n".format(num_tokens_per_epoch))
+            print("### _build_document_sample_shuffle_indices num_tokens_per_epoch: {}\n".format(num_tokens_per_epoch))
+            print("### _build_document_sample_shuffle_indices self.dataset.sequence_lengths: {}\n".format(self.dataset.sequence_lengths))
 
             num_epochs = self._get_num_epochs(num_tokens_per_epoch)
-            # print("### _build_document_sample_shuffle_indices num_epochs: {}\n".format(num_epochs))
+            print("### _build_document_sample_shuffle_indices num_epochs: {}\n".format(num_epochs))
             if num_epochs == 1:
                 separate_final_epoch = False
             else:
@@ -533,12 +531,12 @@ class GPTDataset(MegatronDataset):
             numpy_random_state = numpy.random.RandomState(self.config.random_seed)
 
             # Build the document index
-            # print("### _build_document_sample_shuffle_indices self.indices: {}, num_epochs: {}, separate_final_epoch: {}\n".format(self.indices, num_epochs, separate_final_epoch))
+            print("### _build_document_sample_shuffle_indices self.indices: {}, num_epochs: {}, separate_final_epoch: {}\n".format(self.indices, num_epochs, separate_final_epoch))
 
             document_index = _build_document_index(
                 self.indices, num_epochs, numpy_random_state, separate_final_epoch
             )
-            # print("### _build_document_sample_shuffle_indices document_index: {}\n".format(document_index))
+            print("### _build_document_sample_shuffle_indices document_index: {}\n".format(document_index))
 
 
             drop_last_partial_sequence = True
@@ -555,8 +553,9 @@ class GPTDataset(MegatronDataset):
 
             assert document_index.dtype == numpy.int32
             assert self.dataset.sequence_lengths.dtype == numpy.int32
+            
             if self.config.is_sft_dataset:
-                num_samples = num_epochs * len(self.indices)
+                num_samples = num_epochs * len(self.indices) # num_epochs * samples
                 sample_index = build_sft_sample_idx(num_samples)
             else:
                 if len(document_index) * 2 > len(self.dataset.sequence_lengths):

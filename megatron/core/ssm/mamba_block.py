@@ -358,8 +358,8 @@ class MambaMoEStack(MegatronModule):
             self.hybrid_override_pattern,
         )
         # ['M', '-', 'M', '-', 'M', '-', '-', 'M', '-', '*', 'M', '-', 'M', '-', 'M', '-', 'M', '-', '-', '*', 'M', '-', 'M', '-', 'M', '-', 'M', '-', '*', 'M', '-', '-', 'M', '-', 'M', '-', 'M', '-', '*', 'M', '-', 'M', '-', '-', 'M', '-', 'M', '-']
-        print_rank_0(f"########## layer_type_list: {layer_type_list}")
-        print_rank_0(f"########## self.config: {self.config}")
+        # print_rank_0(f"########## layer_type_list: {layer_type_list}")
+        # print_rank_0(f"########## self.config: {self.config}")
         # manually set moe setting
         # self.config.num_moe_experts = 16
         # self.config.moe_router_topk = 2
@@ -588,8 +588,8 @@ class MambaMoEStackV2(MegatronModule):
             self.config.hybrid_mlp_moe,
         )
         # ['M', '-', 'M', '-', 'M', '-', '-', 'M', '-', '*', 'M', '-', 'M', '-', 'M', '-', 'M', '-', '-', '*', 'M', '-', 'M', '-', 'M', '-', 'M', '-', '*', 'M', '-', '-', 'M', '-', 'M', '-', 'M', '-', '*', 'M', '-', 'M', '-', '-', 'M', '-', 'M', '-']
-        print_rank_0(f"########## layer_type_list: {layer_type_list}")
-        print_rank_0(f"########## self.config: {self.config}")
+        # print_rank_0(f"########## layer_type_list: {layer_type_list}")
+        # print_rank_0(f"########## self.config: {self.config}")
         # manually set moe setting
         # self.config.num_moe_experts = 16
         # self.config.moe_router_topk = 2
@@ -834,8 +834,8 @@ class MambaMoEStackV3(MegatronModule):
         #     self.config.hybrid_mlp_moe,
         # )
         # ['M', '-', 'M', '-', 'M', '-', '-', 'M', '-', '*', 'M', '-', 'M', '-', 'M', '-', 'M', '-', '-', '*', 'M', '-', 'M', '-', 'M', '-', 'M', '-', '*', 'M', '-', '-', 'M', '-', 'M', '-', 'M', '-', '*', 'M', '-', 'M', '-', '-', 'M', '-', 'M', '-']
-        print_rank_0(f"########## layer_type_list: {layer_type_list}")
-        print_rank_0(f"########## self.config: {self.config}")
+        # print_rank_0(f"########## layer_type_list: {layer_type_list}")
+        # print_rank_0(f"########## self.config: {self.config}")
 
         
         pp_layer_offset = 0
@@ -843,7 +843,7 @@ class MambaMoEStackV3(MegatronModule):
             pp_layer_offset, layer_type_list = self._select_layers_for_pipeline_parallel(
                 layer_type_list
             )
-        print("### pp rank: {}, pp_layer_offset:{}, layer_type_list:{}\n".format(parallel_state.get_pipeline_model_parallel_rank(), pp_layer_offset, layer_type_list))
+        # print("### pp rank: {}, pp_layer_offset:{}, layer_type_list:{}\n".format(parallel_state.get_pipeline_model_parallel_rank(), pp_layer_offset, layer_type_list))
         self.layers = nn.ModuleList()
         self.layer_type_list = []
         for i, layer_type in enumerate(layer_type_list):
