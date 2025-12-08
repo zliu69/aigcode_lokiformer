@@ -13,7 +13,7 @@ set -euo pipefail
 
 # 并行/旧拓扑（源权重形状）
 export OLD_PP_NUM=${OLD_PP_NUM:-8}
-export OLD_EP_NUM=${OLD_EP_NUM:-2}
+export OLD_EP_NUM=${OLD_EP_NUM:-4}
 
 # 目标（单机部署固定）
 export EXPERT_MODEL_PARALLEL_SIZE=${EXPERT_MODEL_PARALLEL_SIZE:-1}
@@ -48,11 +48,11 @@ export CHECKPOINT_SAVE_DIR=${CHECKPOINT_SAVE_DIR:-"${CKPT_BASE_DIR}/${CKPTDIR}/s
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 若目标输出目录已存在且非空，则跳过第一步 reshape
-# if [ -d "${CHECKPOINT_SAVE_DIR}" ] && [ -n "$(ls -A "${CHECKPOINT_SAVE_DIR}" 2>/dev/null)" ]; then
-#   echo "Output dir exists and non-empty, skip reshape: ${CHECKPOINT_SAVE_DIR}"
-# else
-#   "${SCRIPT_DIR}/reshape_checkpoint.sh"
-# fi
+if [ -d "${CHECKPOINT_SAVE_DIR}" ] && [ -n "$(ls -A "${CHECKPOINT_SAVE_DIR}" 2>/dev/null)" ]; then
+  echo "Output dir exists and non-empty, skip reshape: ${CHECKPOINT_SAVE_DIR}"
+else
+  "${SCRIPT_DIR}/reshape_checkpoint.sh"
+fi
 
 # 第二步：单机时，合并并转换为 HF 结构
 if [ "${N_Nodes}" -eq 1 ]; then

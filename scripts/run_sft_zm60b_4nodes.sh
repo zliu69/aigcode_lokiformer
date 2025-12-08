@@ -162,7 +162,7 @@ mkdir -p ${WANDB_DIR}
 # export TRITON_CACHE_MANAGER="megatron.core.ssm.triton_cache_manager:ParallelFileCacheManager"
 
 
-SEQ_LEN=4096
+SEQ_LEN=8192
 # SEQ_LEN=65536
 # SEQ_LEN=131072
 # TRAIN_SAMPLES=9600000  # 20b tokens

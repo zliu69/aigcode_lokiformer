@@ -110,15 +110,16 @@ def normalize_record(obj: Dict, default_system: Optional[str]) -> Optional[Dict]
 
     # 4) Single-turn variants (top-level pairs)
     pairs = [
+        ("instruction", "solution"),
         ("prompt", "response"),
-        ("question", "answer"),
-        ("question", "solution"),
-        ("instruction", "output"),
-        ("instruction", "response"),
-        ("input", "target"),
-        ("input", "answer"),
-        ("prompt", "answer"),
-        ("query", "response"),
+        # ("question", "answer"),
+        # ("question", "solution"),
+        # ("instruction", "output"),
+        # ("instruction", "response"),
+        # ("input", "target"),
+        # ("input", "answer"),
+        # ("prompt", "answer"),
+        # ("query", "response"),
     ]
     for p_key, r_key in pairs:
         if p_key in obj and r_key in obj:
